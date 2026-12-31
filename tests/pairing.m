@@ -12,6 +12,10 @@
     if (getenv("TEST_CANCEL")) self.generation++;
     return self.approve;
 }
+- (BOOL)allowExtra:(NSString *)mode device:(NSString *)name {
+    if (getenv("TEST_CHANGED")) self.generation++;
+    return getenv("TEST_ALLOW_ONCE")!=NULL;
+}
 - (void)startClient:(int)fd mode:(NSString *)mode device:(NSString *)name {
     dprintf(fd,"%s\n",mode.UTF8String); close(fd);
 }

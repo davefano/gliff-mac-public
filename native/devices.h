@@ -58,6 +58,18 @@
     [alert addButtonWithTitle:@"Cancel"]; [alert addButtonWithTitle:@"Trust Device"];
     [NSApp activate]; return [alert runModal]==NSAlertSecondButtonReturn;
 }
+// New capabilities are never implied by an existing control or text grant.
+- (BOOL)allowExtra:(NSString *)mode device:(NSString *)name {
+    NSString *detail=@{@"device-rich":@"Share copied text, formatting and images in both directions.",
+                       @"device-files":@"Share copied files in both directions. A copied file can be downloaded immediately.",
+                       @"device-audio":@"Send system audio to this device. No microphone."}[mode];
+    if (!detail) return NO;
+    NSAlert *alert=[NSAlert new];
+    alert.messageText=[NSString stringWithFormat:@"Allow %@ for this session?",name];
+    alert.informativeText=detail;
+    [alert addButtonWithTitle:@"Cancel"]; [alert addButtonWithTitle:@"Allow Once"];
+    [NSApp activate]; return [alert runModal]==NSAlertSecondButtonReturn;
+}
 - (void)handleDevice:(int)fd mode:(NSString *)mode {
     BOOL pair=[mode isEqual:@"pair"];
     if (self.verifying || (pair ? (!self.pairing || self.worker || self.armed) : (self.devicesPaused || self.pairing))) { close(fd); return; }
@@ -81,7 +93,10 @@
                 self.pairUntil=0;
             } else if (proof && !pair && self.generation==generation && !self.devicesPaused && !self.pairing && [NSFileManager.defaultManager fileExistsAtPath:devicePath(dir,name)]) {
                 if ([mode isEqual:@"device-check"]) dprintf(fd,"trust-ok\n");
-                else if (!self.worker) {
+                else if (!self.worker && !self.armed &&
+                    ([mode isEqual:@"device-control"] || [mode isEqual:@"device-text"] || [self allowExtra:mode device:name]) &&
+                    !self.worker && !self.armed && !self.pairing && self.generation==generation && !self.devicesPaused &&
+                    [NSFileManager.defaultManager fileExistsAtPath:devicePath(dir,name)]) {
                     self.verifying=NO;
                     [self startClient:fd mode:mode device:name]; return;
                 }

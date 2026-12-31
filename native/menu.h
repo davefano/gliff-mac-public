@@ -40,7 +40,7 @@ int32_t gliffmac_worker(void) {
 @property(strong) NSWindow *setup;
 @property(strong) NSTextField *hint;
 @property(strong) NSButton *screenButton, *inputButton, *bridgeButton;
-@property(strong) NSMenu *root, *next;
+@property(strong) NSMenu *root, *next, *inputMenu;
 @property(strong) NSMenuItem *nextRow;
 @property(strong) NSStatusItem *item;
 @property(strong) NSMenuItem *summary, *arm, *control, *stop, *login, *performance, *nativeSize, *baseline, *virtualDisplay;
@@ -50,7 +50,7 @@ int32_t gliffmac_worker(void) {
 @property(strong) NSMutableArray *sources;
 @property(copy) NSString *dir, *note;
 @property double until, pairUntil;
-@property(copy) NSString *activeDevice;
+@property(copy) NSString *activeDevice, *shareLabel;
 @property(strong) NSMenuItem *invite, *devicesRow, *devicePause;
 @property(strong) NSMenu *devices;
 @property BOOL sharing, interactive, textSharing, verifying;
@@ -98,7 +98,7 @@ int32_t gliffmac_worker(void) {
     self.item.button.imagePosition=NSImageLeft;
     self.item.button.title=self.sharing?(self.interactive?@" Control":@" Live"):self.armed?@" Ready":@"";
     self.summary.title=self.worker ? (self.sharing ? (self.interactive ? @"Remote control active" : @"Sharing · View only") : @"Streaming test pattern") : self.armed ? @"Waiting for a viewer · 60s" : self.note ?: (allowed ? @"Gliff Mac · Not sharing" : @"Gliff Mac · Setup needed");
-    if (self.activeDevice) self.summary.title=[self.activeDevice stringByAppendingString:self.textSharing?@" · Control + text":@" · Control"];
+    if (self.activeDevice) self.summary.title=[self.activeDevice stringByAppendingString:self.shareLabel ?: @" · Control"];
     if (self.pairing) { self.summary.title=@"Pairing · Run gliff-mac pair HOST"; self.item.button.title=@" Pairing"; }
     [self syncDevices];
     self.item.button.toolTip=self.summary.title;
@@ -158,7 +158,9 @@ int32_t gliffmac_worker(void) {
 }
 - (void)startClient:(int)fd mode:(NSString *)mode device:(NSString *)name {
     BOOL trusted = name != nil;
-    BOOL text = trusted && [mode isEqual:@"device-text"];
+    BOOL rich = trusted && [mode isEqual:@"device-rich"];
+    BOOL files = trusted && [mode isEqual:@"device-files"];
+    BOOL text = rich || (trusted && [mode isEqual:@"device-text"]);
     BOOL control = trusted || [mode isEqual:@"control"];
     BOOL live = control || [mode isEqual:@"screen"];
     NSString *why = nil;
@@ -190,7 +192,7 @@ int32_t gliffmac_worker(void) {
     NSTask *task = [NSTask new];
     task.executableURL = NSBundle.mainBundle.executableURL;
     task.environment = [self workerEnvironment:NSProcessInfo.processInfo.environment live:live];
-    task.arguments = text ? @[@"--stdio",@"--control-text"] : control ? @[@"--stdio",@"--control"] : live ? @[@"--stdio",@"--screen"] : @[@"--stdio"];
+    task.arguments = files ? @[@"--stdio",@"--control-files"] : rich ? @[@"--stdio",@"--control-rich"] : text ? @[@"--stdio",@"--control-text"] : control ? @[@"--stdio",@"--control"] : live ? @[@"--stdio",@"--screen"] : @[@"--stdio"];
     NSFileHandle *input = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
     NSFileHandle *output = [[NSFileHandle alloc] initWithFileDescriptor:out closeOnDealloc:YES];
     task.standardInput = input; task.standardOutput = output;
@@ -207,7 +209,7 @@ int32_t gliffmac_worker(void) {
     };
     NSError *err = nil;
     if ([task launchAndReturnError:&err]) {
-        self.worker = task; self.sharing = live; self.activeDevice=name; self.textSharing=text; self.interactive=control; self.note = nil;
+        self.worker = task; self.sharing = live; self.activeDevice=name; self.shareLabel=files?@" · Control + files":rich?@" · Control + rich clipboard":text?@" · Control + text":nil; self.textSharing=text; self.interactive=control; self.note = nil;
         __weak NSTask *weakTask = task;
         // Drain stderr off the UI thread. Only numeric samples enter the menu;
         // no framework diagnostics, screen contents or input go to status.
@@ -271,7 +273,7 @@ int32_t gliffmac_worker(void) {
     int lock = open([self.dir stringByAppendingPathComponent:@"lock"].fileSystemRepresentation,O_CREAT|O_RDWR|O_CLOEXEC|O_NOFOLLOW,0600);
     if (lock<0 || flock(lock,LOCK_EX|LOCK_NB)) exit(75);
     self.sources = [NSMutableArray array];
-    for (NSString *name in @[@"status",@"client",@"pattern",@"screen",@"control",@"pair",@"device-control",@"device-text",@"device-check"]) [self listen:name];
+    for (NSString *name in @[@"status",@"client",@"pattern",@"screen",@"control",@"pair",@"device-control",@"device-text",@"device-rich",@"device-files",@"device-check"]) [self listen:name];
     self.item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     [self buildMenu];
     NSString *once=[self.dir stringByAppendingPathComponent:@"enable-login-once"];

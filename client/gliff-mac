@@ -335,12 +335,12 @@ def main(args):
         host=os.environ.get('GLIFF_MAC_ALIAS','')
         mode=os.environ.get('GLIFF_MAC_MODE','')
         tail=['--',host,'gliff-'+mode,'--stdio']
-        if mode in ('device-text','device-control') and (args[-4:]==tail or args[-6:]==tail+['--output','auto']):
+        if mode in ('device-text','device-control','device-rich','device-files') and (args[-4:]==tail or args[-6:]==tail+['--output','auto']):
             return exchange(host,mode)
         os.execv('/usr/bin/ssh',['ssh',*args])
-    if len(args)>=2 and args[0] in ('setup','update','doctor') and args[1] not in ('--clipboard','--no-clipboard'):
+    if len(args)>=2 and args[0] in ('setup','update','doctor') and args[1] not in ('--clipboard','--no-clipboard','--rich-clipboard','--files'):
         return manage(args)
-    if len(args)>=2 and args[0]=='launcher' and args[1] not in ('--clipboard','--no-clipboard'):
+    if len(args)>=2 and args[0]=='launcher' and args[1] not in ('--clipboard','--no-clipboard','--rich-clipboard','--files'):
         if len(args)!=2: sys.exit('gliff-mac launcher HOST')
         try: return launcher(args[1])
         except (OSError,ValueError) as exc: sys.exit(str(exc))
@@ -352,11 +352,12 @@ def main(args):
         return
     if len(args)==2 and args[0]=='check':
         return exchange(args[1],'device-check')
-    if len(args) not in (1,2) or (len(args)==2 and args[1] not in ('--clipboard','--no-clipboard')):
-        sys.exit('gliff-mac setup HOST [--dmg FILE] | update HOST --dmg FILE | doctor HOST [--json] | pair HOST | launcher HOST | check HOST | HOST [--clipboard]')
+    if len(args) not in (1,2) or (len(args)==2 and args[1] not in ('--clipboard','--no-clipboard','--rich-clipboard','--files')):
+        sys.exit('gliff-mac setup HOST [--dmg FILE] | update HOST --dmg FILE | doctor HOST [--json] | pair HOST | launcher HOST | check HOST | HOST [--clipboard | --rich-clipboard | --files]')
     host=args[0]; folder=endpoint(host)
     if not (folder/'device').is_file(): sys.exit('Run gliff-mac pair HOST first.')
-    text=args[1:]==['--clipboard']; mode='device-text' if text else 'device-control'
+    mode={'--clipboard':'device-text','--rich-clipboard':'device-rich','--files':'device-files'}.get(args[1] if len(args)>1 else '', 'device-control')
+    text=mode!='device-control'
     link=folder/'ssh'; source=pathlib.Path(__file__).resolve()
     if not os.path.lexists(link): link.symlink_to(source)
     if not link.is_symlink() or link.resolve()!=source: sys.exit('Unexpected Gliff adapter path.')

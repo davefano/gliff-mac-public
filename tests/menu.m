@@ -22,6 +22,10 @@ int main(int argc,char **argv) { @autoreleasepool {
     assert([[NSString stringWithContentsOfFile:h.destination encoding:NSUTF8StringEncoding error:NULL] isEqual:@"local changes"]);
     assert([NSFileManager.defaultManager removeItemAtPath:folder error:NULL]);
      h.dir=@"/nonexistent/gliff-test"; [h buildMenu]; [h buildSetup];
+    for (NSInteger i=0;i<=InputMappingCount;i++) {
+        NSMenuItem *option=[h.inputMenu itemAtIndex:i+1+(i==InputMappingCount)];
+        assert(option.tag==i && option.target==h && option.action==@selector(changeInput:));
+    }
     assert(h.root && h.setup && h.arm.target==h && h.control.target==h && h.stop.target==h);
     assert(h.next.itemArray.count==3 && h.devices != nil);
     assert(h.virtualDisplay.target==h && h.virtualDisplay.action==@selector(toggleVirtualDisplay:));

@@ -34,6 +34,11 @@ with tempfile.TemporaryDirectory() as d:
     assert request('device-check',key,TEST_CLOSED='1')==b'trust-ok\n'
     for mode in ['device-control','device-text']:
         assert request(mode,key,TEST_CLOSED='1')==mode.encode()+b'\n'
+    for mode in ['device-rich','device-files']:
+        assert not request(mode,key,TEST_CLOSED='1')
+        assert not request(mode,bad,TEST_CLOSED='1',TEST_ALLOW_ONCE='1')
+        assert not request(mode,key,TEST_CLOSED='1',TEST_ALLOW_ONCE='1',TEST_CHANGED='1')
+        assert request(mode,key,TEST_CLOSED='1',TEST_ALLOW_ONCE='1')==mode.encode()+b'\n'
     (root/'device-linux').unlink(); assert not request('device-check',key,TEST_CLOSED='1')
     print('Closed, rejected, expired, cancelled, approved, duplicate, wrong key, pause, proof, both modes and revocation passed')
     # Exercise the actual portable client with a socket in place of SSH.

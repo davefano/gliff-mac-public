@@ -1,5 +1,7 @@
 #import <ApplicationServices/ApplicationServices.h>
 #include <pthread.h>
+#include "input-options.h"
+static InputOptions inputOptions;
 // Linux evdev physical codes -> macOS virtual keys. Unmapped keys are ignored.
 static const int16_t keys[] = {
  -1,53,18,19,20,21,23,22,26,28,25,29,27,24,51,48,
@@ -52,6 +54,7 @@ int32_t gliffmac_enable(void) {
     CGEventRef event=CGEventCreate(NULL); if (!event) return 0;
     point=CGEventGetLocation(event); CFRelease(event);
     if (virtualOutput) point=displayPoint(CGDisplayBounds(captureID),0.5,0.5,1,1);
+    inputOptions=inputOptionsFromDefaults(NSUserDefaults.standardUserDefaults);
     enabled=true; atexit(releaseInput); return 1;
 }
 void gliffmac_input(uint32_t kind,uint32_t code,double x,double y) {
@@ -60,7 +63,7 @@ void gliffmac_input(uint32_t kind,uint32_t code,double x,double y) {
     if (enabled && (!virtualOutput || virtualUsable())) {
         CGRect r=CGDisplayBounds(captureID);
         if (virtualOutput && !CGRectContainsPoint(r,point)) point=displayPoint(r,0.5,0.5,1,1);
-        if (kind==2 && code<128) keyEvent(code,x!=0);
+        if (kind==2 && code<128) keyEvent(inputMappedCode(inputOptions.mapping,code),x!=0);
         if (kind==3 && width && height) {
             point=displayPoint(r,x,y,maxWidth,maxHeight);
             int b=buttons[0]?0:buttons[1]?1:buttons[2]?2:3;
@@ -69,9 +72,10 @@ void gliffmac_input(uint32_t kind,uint32_t code,double x,double y) {
         }
         if (kind==4 && code>=272 && code<=274) mouseEvent(code-272,x!=0);
         if (kind==5 && code<=1) {
-            int delta=(int)round(fmax(-1000,fmin(1000,-x)));
+            int delta=inputScrollDelta(&inputOptions,code,x);
             if (delta) {
                 CGEventRef scroll=CGEventCreateScrollWheelEvent(NULL,kCGScrollEventUnitPixel,2,code?0:delta,code?delta:0);
+                if (scroll && inputOptions.smooth) CGEventSetIntegerValueField(scroll,kCGScrollWheelEventIsContinuous,1);
                 if (scroll && virtualOutput) CGEventSetLocation(scroll,point);
                 deliver(scroll);
             }

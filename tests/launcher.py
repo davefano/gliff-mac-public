@@ -45,6 +45,13 @@ class Launcher(unittest.TestCase):
             self.main(['mac'])
             self.assertIn('--no-clipboard',viewer.call_args[0][1])
             self.assertEqual(os.environ['GLIFF_MAC_MODE'],'device-control')
+    def test_modes(self):
+        with patch.object(os,'execv') as viewer:
+            for flag,mode in [('--rich-clipboard','device-rich'),('--files','device-files'),('--clipboard','device-text'),('--no-clipboard','device-control')]:
+                self.main(['mac',flag])
+                self.assertEqual(os.environ['GLIFF_MAC_MODE'],mode)
+                self.assertEqual('--no-clipboard' in viewer.call_args[0][1],mode=='device-control')
+            with self.assertRaises(SystemExit): self.main(['mac','--files','--clipboard'])
     def test_no_clobber(self):
         self.main(['launcher','mac']); ino=self.entry.stat().st_ino; self.main(['launcher','mac'])
         self.assertEqual(ino,self.entry.stat().st_ino); self.entry.unlink(); self.entry.symlink_to(self.key)
