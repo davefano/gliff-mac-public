@@ -1,5 +1,4 @@
-<p align="center"><img src="assets/GliffMac.png" width="104" alt="Gliff Mac icon"></p>
-<h1 align="center">Gliff Mac</h1>
+<h1 align="center"><img src="assets/wordmark.svg" width="860" alt="Gliff Mac"></h1>
 <p align="center"><strong>Control an Apple Silicon Mac from Linux with the Gliff viewer you already use.</strong></p>
 <p align="center"><a href="#quick-start">Quick start</a> · <a href="#everyday-use">Everyday use</a> · <a href="#troubleshooting">Troubleshooting</a> · <a href="#credits">Credits</a> · <a href="LICENSE">MIT</a></p>
 

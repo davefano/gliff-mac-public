@@ -288,12 +288,7 @@ def manage(args):
 
 
 # Keep the client self-contained: the Mac streams this one file over SSH.
-ICON = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
-<defs><linearGradient id="bg" x2=".6" y2="1"><stop stop-color="#857aff"/><stop offset="1" stop-color="#10133d"/></linearGradient></defs>
-<rect x="5" y="5" width="118" height="118" rx="30" fill="url(#bg)"/>
-<path d="M97 49V45Q97 31 82 31H45Q30 31 30 46V66Q30 80 45 80H71M97 67V60H65M52 94H72" fill="none" stroke="white" stroke-width="10" stroke-linecap="round"/>
-<path d="M77 66L110 80 97 84 106 96 98 102 89 90 82 102Z" fill="#52f2ce" stroke="#171949" stroke-width="3" stroke-linejoin="round"/>
-</svg>
+ICON = '''<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100"><rect width="100" height="100" rx="23" fill="#0e0e0e"/><path d="M82 34H63Q62 29 56 29H42Q36 29 36 36V53Q36 60 43 60H56Q63 60 63 53V52H49V39H82V55Q82 68 72 72C65 75 70 84 64 84C58 84 64 73 54 73H49C39 73 48 92 39 92C31 92 41 74 30 71Q18 67 18 54V35Q18 15 39 15H61Q81 15 82 34Z" fill-rule="evenodd" fill="#ed243d"/></svg>
 '''
 
 

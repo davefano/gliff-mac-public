@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 555 126" width="1665" height="378" role="img" aria-label="Gliff Mac">
+<rect width="100%" height="100%" fill="#0e0e0e"/>
+<g transform="translate(50 11)">
+  <path transform="translate(-18 0)" fill="#ed243d" fill-rule="evenodd" d="M82 34H63Q62 29 56 29H42Q36 29 36 36V53Q36 60 43 60H56Q63 60 63 53V52H49V39H82V55Q82 68 72 72C65 75 70 84 64 84C58 84 64 73 54 73H49C39 73 48 92 39 92C31 92 41 74 30 71Q18 67 18 54V35Q18 15 39 15H61Q81 15 82 34Z"/>
+  <path transform="translate(70 0)" fill="#ed243d" fill-rule="evenodd" d="M0 15H18V59H47V73H0Z"/>
+  <path transform="translate(120 0)" fill="#ed243d" fill-rule="evenodd" d="M0 15H18V73H0Z"/>
+  <path transform="translate(142 0)" fill="#ed243d" fill-rule="evenodd" d="M0 15H48V30H18V38H43V52H18V73H0Z"/>
+  <path transform="translate(193 0)" fill="#ed243d" fill-rule="evenodd" d="M0 15H48V30H18V38H43V52H18V70Q18 73 15 73C8 73 15 85 9 85C3 85 10 73 3 73H0Z"/>
+  <path transform="translate(259 0)" fill="#f5efe6" fill-rule="evenodd" d="M0 73V15H21L33 40L45 15H65V73H48V42L38 62H28L17 42V73Z"/>
+  <path transform="translate(328 0)" fill="#f5efe6" fill-rule="evenodd" d="M0 73L17 15H44L61 73H42L40 63H21L18 73ZM25 50H36L30.5 29Z"/>
+  <path transform="translate(391 0)" fill="#f5efe6" fill-rule="evenodd" d="M62 38H44V36Q44 29 37 29H25Q18 29 18 36V52Q18 59 25 59H37Q44 59 44 52V50H62V54Q62 73 42 73H20Q0 73 0 54V34Q0 15 20 15H42Q62 15 62 34Z"/>
+</g></svg>
