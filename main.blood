@@ -15,10 +15,12 @@ pub extern service Mac {
     fn report(kind: u32, mut dst: [u8]) -> u32 = "gliffmac_report"
     fn menu() -> i32 = "gliffmac_menu"
     fn worker() -> i32 = "gliffmac_worker"
-    fn clip_init(is_test: i32) -> i32 = "gliffmac_clip_init"
+    fn clip_init(is_test: i32, mode: i32) -> i32 = "gliffmac_clip_init"
     fn clip_changed() -> i32 = "gliffmac_clip_changed"
-    fn clip_read(mut dst: [u8]) -> u32 = "gliffmac_clip_read"
-    fn clip_write(src: [u8]) -> i32 = "gliffmac_clip_write"
+    fn clip_size() -> u32 = "gliffmac_clip_size"
+    fn clip_name(mut dst: [u8]) -> u32 = "gliffmac_clip_name"
+    fn clip_read(offset: u32, mut dst: [u8]) -> u32 = "gliffmac_clip_read"
+    fn clip_write(kind: u32, name: [u8], src: [u8]) -> i32 = "gliffmac_clip_write"
     fn screen(control: i32) -> i32 = "gliffmac_screen"
     fn frame(id: u64, mut dst: [u8]) -> u32 = "gliffmac_frame"
     fn read(mut dst: [u8]) -> i32 = "gliffmac_read"
@@ -87,11 +89,11 @@ pub fn main() -> u8 {
         let args = std.os.args()
         if args.len() == 0 { return Mac.menu().to_u8() }
         if args[0] != "--stdio" { return agent_command(args) }
-        let text = args.len() == 2 && args[1] == "--control-text"
-        let test_text = args.len() == 2 && args[1] == "--test-text"
-        let control = text || (args.len() == 2 && args[1] == "--control")
+        let flag = if args.len() == 2 { args[1] } else { "" }
+        let mode: i32 = if flag == "--control-files" || flag == "--test-files" { 3 } else if flag == "--control-rich" || flag == "--test-rich" { 2 } else if flag == "--control-text" || flag == "--test-text" { 1 } else { 0 }
+        let control = flag == "--control" || flag == "--control-files" || flag == "--control-rich" || flag == "--control-text"
         let live = control || (args.len() == 2 && args[1] == "--screen")
         if live && Mac.worker() == 0 { return 77 }
-        run(live,control,text || test_text) ?? 1
+        run(live,control,mode) ?? 1
     }
 }

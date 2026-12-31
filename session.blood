@@ -68,7 +68,7 @@ priv fn setup_error(message: str) needs { std.sys.Stdio } fails { std.sys.IoErro
     send(e.view_of(),[])?
 }
 
-priv fn run(live: bool, control: bool, text: bool) -> u8 needs { Mac, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn run(live: bool, control: bool, mode: i32) -> u8 needs { Mac, std.sys.Stdio } fails { std.sys.IoError } {
     let msg: Vec<u8> = []
     let chunk: Vec<u8> = []
     if !receive(mut msg, mut chunk, false) { return 2 }
@@ -90,8 +90,9 @@ priv fn run(live: bool, control: bool, text: bool) -> u8 needs { Mac, std.sys.St
         setup_error("Gliff Mac worker cannot post input. Check Accessibility and reopen the app.")?
         return 6
     }
-    if text && Mac.clip_init(if live { 0 } else { 1 }) == 0 { return 7 }
-    let clip = new_clip()
+    let text = mode != 0
+    if text && Mac.clip_init(if live { 0 } else { 1 },mode) == 0 { return 7 }
+    let clip = new_clip(mode)
     let check_clip: u64 = 0
     let vw = w
     let vh = h
@@ -127,7 +128,7 @@ priv fn run(live: bool, control: bool, text: bool) -> u8 needs { Mac, std.sys.St
         if Mac.poll(wait) != 0 {
             if !receive(mut msg, mut chunk, text) { return 0 }
             if msg.len() < 2 || msg[0] != 0x82 || msg[1] == 12 { return 0 }
-            if text && ((msg[1] >= 8 && msg[1] <= 10) || msg[1] == 14) {
+            if text && ((msg[1] >= 8 && msg[1] <= 10) || msg[1] == 13 || msg[1] == 14) {
                 poll_clip(mut clip)?
                 on_clip(mut clip, msg, chunk)?
                 chunk.truncate_zeroize(0)
