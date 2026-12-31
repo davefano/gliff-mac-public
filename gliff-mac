@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+case "${1:-}" in
+  status|doctor|permissions|devices|performance|mcp|--version|--help)
+    for root in "$HOME/Applications" /Applications; do
+      exe="$root/Gliff Mac.app/Contents/MacOS/GliffMac"
+      if [ -x "$exe" ]; then exec "$exe" "$@"; fi
+    done
+    echo 'Gliff Mac not found in Applications.' >&2; exit 69 ;;
+  --status) exec /usr/bin/nc -d -U "$HOME/.gliff-mac/status" ;;
+  --client) exec /usr/bin/nc -d -U "$HOME/.gliff-mac/client" ;;
+  --pair|--device-check|--device-control|--device-text)
+    mode=${1#--}; shift
+    # Restrict the generic bridge to an IPv4 tailnet SSH connection.
+    printf '%s\n' "${SSH_CONNECTION:-}" | /usr/bin/awk '
+      function tail(ip, oct) {return split(ip,oct,"[.]")==4 && oct[1]==100 && oct[2]>=64 && oct[2]<=127 && oct[3]<256 && oct[4]<256}
+      NF==4 && $1 ~ /^[0-9.]+$/ && $3 ~ /^[0-9.]+$/ && tail($1) && tail($3) {ok=1}
+      END {exit !(NR==1 && ok)}' || exit 77 ;;
+  --pattern|--screen|--control) mode=${1#--}; shift ;;
+  *) echo 'usage: gliff-mac --status | (--pattern | --screen | --control) --stdio' >&2; exit 64 ;;
+esac
+[ "${1:-}" = --stdio ] || exit 64
+exec /usr/bin/nc -U "$HOME/.gliff-mac/$mode"

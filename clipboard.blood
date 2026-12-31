@@ -1,0 +1,180 @@
+namespace gliffmac
+
+// One bounded remote transfer. Client request IDs are odd, ours are even.
+priv struct Clip {
+    serial: u64
+    offered: bool
+    sequence: u64
+    pending: u64
+    data: Vec<u8>
+}
+
+priv fn new_clip() -> Clip {
+    Clip { serial: 0, offered: false, sequence: 0, pending: 0, data: [] }
+}
+
+priv fn reset_clip(mut c: Clip) {
+    c.pending = 0
+    c.data.truncate_zeroize(0)
+}
+
+priv fn abort_clip(id: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let e = cbor.Encoder.new()
+    e.array(2)
+    e.u64(11)
+    e.array(1)
+    e.u64(id)
+    send(e.view_of(), [])?
+}
+
+priv fn cancel_clip(mut c: Clip) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if c.pending != 0 { abort_clip(c.pending)? }
+    reset_clip(mut c)
+}
+
+priv fn poll_clip(mut c: Clip) needs { Mac, std.sys.Stdio } fails { std.sys.IoError } {
+    let change = Mac.clip_changed()
+    if change == 0 { return }
+    cancel_clip(mut c)?
+    if change != 1 && !c.offered { return }
+    c.offered = change == 1
+    c.serial = c.serial % 4294967295 + 1
+    let e = cbor.Encoder.new()
+    e.array(2)
+    e.u64(5)
+    e.array(3)
+    e.u64(c.serial)
+    if c.offered {
+        e.array(1)
+        e.text("text/plain;charset=utf-8")
+    } else { e.array(0) }
+    e.array(0)
+    send(e.view_of(), [])?
+}
+
+priv struct ClipMessage {
+    kind: u64
+    id: u64
+    value: u64
+    mime: str
+    done: bool
+}
+
+priv fn clip_message(b: [u8], size: u64) -> Option<ClipMessage> fails { cbor.Error } {
+    let d = cbor.Decoder.standard(b)?
+    if d.array(b)? != .Some(2) { return .None }
+    let kind = d.u64(b)?
+    let .Some(n) = d.array(b)? else { return .None }
+    let id = d.u64(b)?
+    if id > 4294967295 || (kind != 10 && size != 0) { return .None }
+    let value: u64 = 0
+    let mime = ""
+    let done = false
+    if kind == 8 && (n == 3 || n == 4) {
+        let .Some(count) = d.array(b)? else { return .None }
+        if count > 64 { return .None }
+        for _ in 0..count {
+            let name = d.text(b)?
+            if name == "text/plain;charset=utf-8" || (mime == "" && (name == "text/plain" || name == "UTF8_STRING")) { mime = name }
+        }
+        if d.array(b)? != .Some(0) { return .None }
+        if n == 4 {
+            value = d.u64(b)?
+            if value > 4294967295 { return .None }
+            done = true
+        }
+    } else if kind == 9 && n == 3 {
+        value = d.u64(b)?
+        if value > 4294967295 || d.array(b)? != .Some(2) { return .None }
+        let item = d.u64(b)?
+        if d.array(b)? != .Some(1) { return .None }
+        if item == 0 { mime = d.text(b)? } else { d.skip(b)? }
+    } else if kind == 10 && n == 4 {
+        value = d.u64(b)?
+        if d.u64(b)? != size { return .None }
+        done = d.bool(b)?
+    } else if kind != 14 || n != 1 { return .None }
+    d.expect_end()?
+    .Some(ClipMessage { kind: kind, id: id, value: value, mime: mime, done: done })
+}
+
+priv fn request_clip(mut c: Clip, offer: ClipMessage) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    cancel_clip(mut c)?
+    if offer.mime == "" || (c.offered && offer.done && offer.value != c.serial) { return }
+    c.sequence = c.sequence % 4294967294 + 2
+    c.pending = c.sequence
+    let e = cbor.Encoder.new()
+    e.array(2)
+    e.u64(6)
+    e.array(3)
+    e.u64(c.pending)
+    e.u64(offer.id)
+    e.array(2)
+    e.u64(0)
+    e.array(1)
+    e.text(offer.mime)
+    send(e.view_of(), [])?
+}
+
+priv fn serve_clip(c: Clip, req: ClipMessage) needs { Mac, std.sys.Stdio } fails { std.sys.IoError } {
+    if req.id % 2 != 1 || !c.offered || req.value != c.serial || req.mime != "text/plain;charset=utf-8" {
+        abort_clip(req.id)?
+        return
+    }
+    let text: Vec<u8> = Vec.filled(262144, 0)
+    let size = Mac.clip_read(mut text).to_u64()
+    if size == 0 || size > 262144 {
+        abort_clip(req.id)?
+        return
+    }
+    let e = cbor.Encoder.new()
+    e.array(2)
+    e.u64(7)
+    e.array(4)
+    e.u64(req.id)
+    e.u64(0)
+    e.u64(size)
+    e.bool(true)
+    send(e.view_of(), text[0..size])?
+    text.zeroize()
+}
+
+priv fn accept_clip(mut c: Clip, msg: ClipMessage, chunk: Vec<u8>) needs { Mac, std.sys.Stdio } fails { std.sys.IoError } {
+    if msg.id == 0 || msg.id != c.pending {
+        abort_clip(msg.id)?
+        return
+    }
+    if msg.value != c.data.len() || chunk.len() > 262144 - c.data.len() || (!msg.done && chunk.len() == 0) {
+        cancel_clip(mut c)?
+        return
+    }
+    c.data.append_copy(chunk)
+    let received = c.data.len()
+    if msg.done {
+        if !std.bytes.is_valid_utf8(c.data) || Mac.clip_write(c.data) == 0 {
+            cancel_clip(mut c)?
+            return
+        }
+        c.offered = false
+        reset_clip(mut c)
+    }
+    let e = cbor.Encoder.new()
+    e.array(2)
+    e.u64(10)
+    e.array(2)
+    e.u64(msg.id)
+    e.u64(received)
+    send(e.view_of(), [])?
+}
+
+priv fn on_clip(mut c: Clip, body: [u8], chunk: Vec<u8>) needs { Mac, std.sys.Stdio } fails { std.sys.IoError } {
+    let decoded = clip_message(body, chunk.len()) ?? .None
+    let .Some(msg) = decoded else {
+        if body[1] == 8 || body[1] == 10 { cancel_clip(mut c)? }
+        return
+    }
+    if msg.kind == 8 { request_clip(mut c, msg)? }
+    if msg.kind == 9 { serve_clip(c, msg)? }
+    if msg.kind == 10 { accept_clip(mut c, msg, chunk)? }
+    if msg.kind == 14 && msg.id == c.pending { reset_clip(mut c) }
+}

@@ -1,0 +1,164 @@
+<p align="center"><img src="assets/GliffMac.png" width="104" alt="Gliff Mac icon"></p>
+<h1 align="center">Gliff Mac</h1>
+<p align="center"><strong>Control an Apple Silicon Mac from Linux with the Gliff viewer you already use.</strong></p>
+<p align="center"><a href="#quick-start">Quick start</a> · <a href="#everyday-use">Everyday use</a> · <a href="#troubleshooting">Troubleshooting</a> · <a href="#credits">Credits</a> · <a href="LICENSE">MIT</a></p>
+
+Gliff Mac is a menu bar app for the **Mac you want to control**. On Linux, a small adapter connects the stock [Gliff](https://github.com/omacom/gliff) viewer to the Mac over SSH. No Gliff Mac account, hosted service, or additional listening port. Your existing SSH and private network still handle transport.
+
+```text
+Linux / Omarchy                      Apple Silicon Mac
+Gliff viewer ── SSH over Tailscale ── SSH helper ── menu bar app
+             ← H.264 video           ScreenCaptureKit + VideoToolbox
+             → keyboard and mouse    macOS input events
+             ↔ plain text            optional, off by default
+```
+
+**Experimental · v0.8.1 · source release.** Build the app on your Mac. This release does not include a notarized installer. It supports one viewer at a time and an already logged-in Mac, not FileVault preboot access, audio or file transfer. It is not an RDP or VNC server.
+
+## Quick start
+
+### 1. Check the connection from Linux
+
+You need an Apple Silicon Mac running macOS 15 or later, a Linux desktop with `/usr/bin/gliff`, Python 3 and OpenSSH, and both machines on the same tailnet. The paired helper checks for a direct IPv4 SSH connection with both endpoints in `100.64.0.0/10`. A LAN address, IPv6 route or jump host may not work. Gliff 0.5.1 is the protocol reference.
+
+On the Mac, enable **System Settings → General → Sharing → Remote Login** for the intended account only. Use the account that is logged in to the desktop. Set up SSH key authentication and verify the Mac's host key through a trusted channel before continuing. Do not expose SSH to the public internet for this.
+
+Throughout this guide, `my-mac` means a simple SSH alias. If you need one, adapt this entry in `~/.ssh/config` on Linux:
+
+```sshconfig
+Host my-mac
+    HostName REPLACE_WITH_MAC_TAILSCALE_IPV4
+    User REPLACE_WITH_MAC_SHORT_USERNAME
+    AddressFamily inet
+```
+
+```sh
+# Linux: both commands should succeed without a password prompt.
+/usr/bin/gliff --version
+ssh -o BatchMode=yes -o StrictHostKeyChecking=yes my-mac 'whoami; uname -m'
+```
+
+### 2. Build and open the host on the Mac
+
+Install Xcode Command Line Tools (`xcode-select --install` if needed) and [Blood 0.0.28 for macOS arm64](https://github.com/anomalyco/blood/releases/tag/v0.0.28). Put `blood` on your `PATH`. Download and unpack this release's source, then run from its top-level directory:
+
+```sh
+blood --version
+./build.sh
+```
+
+In Finder, open `.build` with `open .build`. Drag **Gliff Mac.app** to **Applications** or **~/Applications** and open it there. Do not run two copies. Local builds are ad-hoc signed; rebuilding can require granting permissions again. No Apple developer account is needed to build locally.
+
+<p align="center"><img src="assets/setup.png" width="480" alt="Setup and Permissions showing Screen Recording, Accessibility and SSH Helper"></p>
+
+Click the display icon in the Mac menu bar → **Setup & Permissions**:
+
+1. Allow **Screen Recording** for video. On some macOS versions this is called **Screen & System Audio Recording**.
+2. Allow **Accessibility** for keyboard and mouse control. Skip this for view-only use.
+3. Click **Install** beside **SSH Helper**. It installs `~/.local/bin/gliff-mac` for this account, not a new SSH key or daemon. A conflicting file is left untouched.
+
+Quit and reopen the installed app if macOS requests it. Choose **Open at Login** if you want it available after signing in.
+
+### 3. Install the adapter on Linux
+
+With the Mac app running, copy the adapter it bundles over verified SSH. This refuses to overwrite an existing command. Alternatively, use **Pair New Device → Copy Install Command** on the Mac and replace `HOST` with your alias.
+
+```bash
+# Linux (Bash)
+(
+  set -eu
+  umask 077
+  mkdir -p "$HOME/.local/bin"
+  tmp=$(mktemp "$HOME/.local/bin/.gliff.XXXXXXXX")
+  trap 'rm -f -- "$tmp"' EXIT
+  ssh -o BatchMode=yes -o StrictHostKeyChecking=yes my-mac \
+    '~/.local/bin/gliff-mac --client' > "$tmp"
+  test -s "$tmp"
+  chmod 700 "$tmp"
+  ln -T "$tmp" "$HOME/.local/bin/gliff-mac"
+)
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+The adapter and the Mac helper have the same command name but different jobs. Do not copy the Mac shell helper to Linux. The adapter does not replace `/usr/bin/gliff`.
+
+### 4. Pair once, then connect
+
+On the Mac choose **Pair New Device → Start Pairing**. Within 90 seconds, run on Linux:
+
+```sh
+gliff-mac pair my-mac
+```
+
+Compare the **entire SHA256 fingerprint** on both screens. Only click **Trust Device** on the Mac if it matches and you recognize the request. Pairing grants future control, including the ability to request clipboard sharing, without another prompt.
+
+```sh
+gliff-mac check my-mac    # verifies the device without sharing a screen
+gliff-mac my-mac          # opens the viewer; clipboard off
+```
+
+You should see the Mac desktop and a control indicator in the Mac menu bar. Close the viewer to disconnect. On Omarchy, search your app launcher for **Gliff Mac** after pairing.
+
+## Everyday use
+
+| On Linux | What happens |
+| --- | --- |
+| `gliff-mac my-mac` | Control the paired Mac. No clipboard sharing. |
+| `gliff-mac my-mac --clipboard` | Enable bidirectional UTF-8 plain text for this session, up to 256 KiB per item. |
+| `gliff-mac launcher my-mac` | Add a missing desktop shortcut for an already paired Mac. |
+| `gliff-mac check my-mac` | Check trust only. Does not test video or input. |
+
+**View once without pairing:** after steps 1–2, choose **Allow Next Viewer → View Only** on the Mac, then run this within 60 seconds on Linux. This uses the stock viewer directly. Only arm an invitation when ready: another process running as the same Mac user could consume it.
+
+```sh
+gliff --video cpu --no-clipboard --server-bin '~/.local/bin/gliff-mac --screen' my-mac
+```
+
+**Revoke access:** choose **Paired Devices → Forget …** on the Mac. **Stop Sharing & Pause Access** ends the active paired session and pauses *all* paired devices until you choose **Resume Paired Devices**. Removing a launcher does not revoke trust.
+
+**Protect both accounts.** Pairing uses a separate Ed25519 device key under `~/.local/share/gliff-mac/` on Linux. Each session signs a fresh, mode-specific challenge. The Mac stores trust records and private sockets under `~/.gliff-mac/`. The network address check is not authentication. Keep SSH access restricted and do not share private keys. Clipboard filtering is best effort; leave sharing off when handling secrets.
+
+### Mirror or extend?
+
+Mirroring the main display is the default. To give the viewer its own screen size, disconnect, then choose **Video → Virtual Display** on the Mac and reconnect. Leave **Keep Initial Resolution** off to follow window resizing. The setting persists. The display is removed when the worker exits.
+
+> **Extended, not private.** Both screens share one login, keyboard focus, pointer and apps. Existing windows may remain on the physical display. Move a window to the new screen if you see only wallpaper. Windows can move back on disconnect.
+
+Virtual mode uses non-public macOS APIs and can break after a system update. It supports up to 2560×1600, uses 2× HiDPI from 2048×1280 on both axes, and ignores resize requests below 960×540. If creation fails, the session ends rather than silently sharing the main display. Turn **Virtual Display** off to return to mirroring.
+
+**Video → Keep Initial Resolution** can help small mirror windows at the cost of more decoding. **Low Decode Delay** tries H.264 Baseline on the next connection. Compare it with the default on your viewer. The Video menu's ACK time is not input-to-screen latency.
+
+## Troubleshooting
+
+Start on the Mac with `~/.local/bin/gliff-mac doctor --json`. If the helper is not installed yet, run `"/Applications/Gliff Mac.app/Contents/MacOS/GliffMac" doctor` (adjust for `~/Applications`).
+
+| Symptom | First thing to check |
+| --- | --- |
+| SSH works but pairing fails | Confirm the alias targets the logged-in account over tailnet IPv4. Start a fresh invitation and check the fingerprint. |
+| Helper reports a conflict | Inspect the existing file. Back it up before replacing it; the installer will not overwrite it. |
+| Video but no control | Check Accessibility and whether this was a view-only invitation. |
+| No video or blank screen | Check Screen Recording, reopen the app if prompted, and try mirroring. An empty extended desktop may be normal. |
+| Device check fails after stopping | Look for **Paired Devices · Paused**. Resume only if you intend to restore access. |
+| Busy | Close the other viewer. Only one live session is supported. |
+| No launcher entry | Verify `~/.local/bin/gliff-mac` is the adapter and rerun `gliff-mac launcher my-mac`. |
+
+For an upgrade, disconnect, quit the app, keep a rollback copy and replace the installed bundle with a fresh build. Review any helper conflict and recheck permissions. For removal, forget paired devices first, disable Open at Login, quit and remove the app. Remove the helper and launcher only after confirming they belong to this install. Review Remote Login separately; other applications may rely on it.
+
+## Development and automation
+
+[Contributing and tests](CONTRIBUTING.md) · [Security and reporting](SECURITY.md) · [Release notes](CHANGELOG.md)
+
+Blood implements the wire protocol, frame pacing and clipboard negotiation. Objective-C binds AppKit, ScreenCaptureKit, VideoToolbox and CoreGraphics. The optional **Agent Integrations** menu provides skills and a stdio MCP configuration. `gliff-mac mcp` on the Mac exposes only `status`, `doctor`, `permissions`, `devices` and `performance`. Treat diagnostic output as private.
+
+Linux `setup`, `update` and `doctor` are for separately distributed Developer ID builds only. They require a trusted `GLIFF_MAC_TEAM_ID` pin and signature verification. Do not use them for the source build above or guess a team ID.
+
+## Credits
+
+- [Gliff](https://github.com/omacom/gliff) and [Omarchy](https://github.com/omacom/omarchy) provided the viewer, the workflow and the [v0.5.1 protocol reference](https://github.com/omacom/gliff/tree/v0.5.1/crates/gliff-proto). This project is an independent Mac host, not an official port.
+- [Blood](https://github.com/anomalyco/blood) provides the language, toolchain, CBOR and MCP packages. [Bloodstream](https://github.com/fayazara/bloodstream) inspired the choice to build a native app with Blood.
+- [RustDesk](https://github.com/rustdesk/rustdesk) inspired the self-hosted remote desktop goal. No RustDesk account, server or client is required.
+- [Hex](https://github.com/anomalyco/hex) inspired the combination of a native menu bar app, installable skills and read-only agent diagnostics.
+
+## License
+
+[MIT](LICENSE) for Gliff Mac. Upstream projects retain their own licenses. See [third-party notices](THIRD_PARTY_NOTICES.md) and [Blood notices](notices/blood/THIRD-PARTY-NOTICES.md).

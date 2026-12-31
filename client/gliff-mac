@@ -1,0 +1,371 @@
+#!/usr/bin/python3 -I
+"""Pair once over known-host SSH. No login keys, system files or stock Gliff changes."""
+import argparse, json, shlex
+import os, pathlib, re, selectors, signal, socket, struct, subprocess as sp, sys
+
+ROOT = pathlib.Path.home()/'.local/share/gliff-mac'
+SSH = ['/usr/bin/ssh','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',
+       '-o','ControlPath=none','-o','Compression=no','-o','ConnectTimeout=8','--']
+KEYGEN = '/usr/bin/ssh-keygen'
+
+
+def endpoint(host):
+    if not re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9_.-]{0,126}',host):
+        sys.exit('Use a simple SSH alias or hostname.')
+    return ROOT/host
+
+
+def relay(proc):
+    with selectors.DefaultSelector() as sel:
+        sel.register(0,selectors.EVENT_READ,proc.stdin.fileno())
+        sel.register(proc.stdout.fileno(),selectors.EVENT_READ,1)
+        while True:
+            for event,_ in sel.select():
+                data=os.read(event.fd,65536)
+                if not data: return
+                while data: data=data[os.write(event.data,data):]
+
+
+def exchange(host,mode):
+    folder=endpoint(host)
+    key=str(folder/'device')
+    if mode=='pair':
+        folder.mkdir(parents=True,exist_ok=True,mode=0o700)
+        if not os.path.lexists(key):
+            sp.run([KEYGEN,'-q','-t','ed25519','-N','','-C','Gliff Mac','-f',key],check=True,stdin=sp.DEVNULL)
+    if not os.path.isfile(key): sys.exit('Run gliff-mac pair HOST first.')
+    pub=sp.check_output([KEYGEN,'-y','-P','','-f',key],timeout=5).split()[1]
+    namefile=folder/'name'
+    if mode=='pair' and not namefile.exists():
+        name=re.sub('[^a-z0-9-]','-',socket.gethostname().lower().split('.')[0]).strip('-')[:48] or 'linux'
+        with namefile.open('x') as out: out.write(name)
+    name=namefile.read_text().encode('ascii')
+    if not re.fullmatch(b'[a-z0-9][a-z0-9-]{0,47}',name): sys.exit('Invalid device name')
+    if mode=='pair':
+        fp=sp.check_output([KEYGEN,'-lf','-','-E','sha256'],input=b'ssh-ed25519 '+pub+b'\n').split()[1]
+        print('Compare on your Mac before approving:',name.decode(),fp.decode(),flush=True)
+    proc=sp.Popen(SSH+[host,'~/.local/bin/gliff-mac','--'+mode,'--stdio'],stdin=sp.PIPE,stdout=sp.PIPE,bufsize=0)
+    def abort(*_): raise SystemExit('Gliff Mac: request ended or timed out')
+    signal.signal(signal.SIGTERM,abort); signal.signal(signal.SIGALRM,abort)
+    try:
+        signal.alarm(16)
+        proc.stdin.write(name+(b' '+pub if mode=='pair' else b'')+b'\n')
+        challenge=proc.stdout.readline(160)
+        if not re.fullmatch(b'GliffMac-v1 '+mode.encode()+b' [0-9a-f]{64}\n',challenge):
+            sys.exit('Gliff Mac unavailable. Check the SSH alias, network and Mac pairing or pause status.')
+        sig=sp.check_output([KEYGEN,'-Y','sign','-q','-f',key,'-n','gliff-mac-v1'],input=challenge,timeout=4)
+        proc.stdin.write(struct.pack('>I',len(sig))+sig)
+        if mode in ('pair','device-check'):
+            signal.alarm(95 if mode=='pair' else 8)
+            result=proc.stdout.readline(32)
+            if result==b'name-in-use\n': sys.exit('Device name already paired. Check trust before forgetting it on the Mac.')
+            if result!=(b'paired\n' if mode=='pair' else b'trust-ok\n'): sys.exit('Not approved or request expired.')
+            print('Paired.' if mode=='pair' else 'Trust verified. No display requested.')
+        else:
+            signal.alarm(0); relay(proc)
+    finally:
+        signal.alarm(0); proc.stdin.close(); proc.stdout.close()
+        if proc.poll() is None: proc.terminate()
+        try: proc.wait(timeout=2)
+        except sp.TimeoutExpired: proc.kill(); proc.wait()
+
+
+# SSH stdin is reserved for the image. No filename or alias enters the script.
+REMOTE = r"""
+set -eu -o pipefail
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+umask 077
+mode=$1; image=$2
+report() { printf '%s\t%s\n' "$1" "$2"; }
+fail() { report error "$1"; exit 1; }
+exists() { [[ -e "$1" || -L "$1" ]]; }
+[[ $(uname -s) == Darwin ]] || fail 'Expected a Mac SSH account.'
+[[ $HOME == /* && $HOME != *$'\n'* ]] || fail 'Invalid home directory.'
+userapp="$HOME/Applications/Gliff Mac.app"
+systemapp='/Applications/Gliff Mac.app'
+app=$userapp
+if exists "$systemapp"; then
+    ! exists "$userapp" || fail 'Two installs found. Resolve duplicate copies on the Mac first.'
+    app=$systemapp
+fi
+parent=${app%/*}
+helper="$HOME/.local/bin/gliff-mac"
+requirement='anchor apple generic and certificate leaf[subject.OU] = "'"$3"'" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+verify() {
+    local path=$1 info="$1/Contents/Info.plist"
+    [[ -d "$path" && ! -L "$path" && ! -L "$path/Contents" && -f "$info" && ! -L "$info" ]] || fail 'Unexpected app path; review on the Mac.'
+    codesign --verify --deep --strict -R="$requirement and identifier \"org.gliffmac.host\"" "$path" || fail 'App signature, identifier or team mismatch.'
+    [[ $(plutil -extract CFBundleIdentifier raw -o - "$info") == org.gliffmac.host &&
+       $(plutil -extract CFBundleExecutable raw -o - "$info") == GliffMac ]] || fail 'Unexpected app identity.'
+    local file
+    for file in MacOS/GliffMac Resources/gliff-mac; do
+        [[ ! -L "$path/Contents/${file%/*}" && -f "$path/Contents/$file" && ! -L "$path/Contents/$file" && -x "$path/Contents/$file" ]] || fail 'Missing or unsafe app executable or helper.'
+    done
+    spctl --assess --type execute "$path" || fail 'Gatekeeper rejected the app.'
+}
+build() {
+    number=$(plutil -extract CFBundleVersion raw -o - "$1/Contents/Info.plist")
+    [[ $number =~ ^[1-9][0-9]{0,8}$ ]] || fail 'Unexpected build number.'
+}
+idle() {
+    if pgrep -x GliffMac >/dev/null; then
+        fail 'Gliff Mac is running. Wait for viewers to disconnect, quit on the Mac and retry.'
+    else
+        [[ $? == 1 ]] || fail 'Cannot verify that Gliff Mac is closed.'
+    fi
+}
+old=0
+if exists "$app"; then
+    verify "$app"; build "$app"; old=$number
+    if [[ $image == yes && $mode == setup ]]; then
+        fail 'Already installed. Run setup without --dmg, or update HOST --dmg FILE.'
+    fi
+elif [[ $mode != setup || $image != yes ]]; then
+    fail 'App missing. Run setup HOST --dmg FILE or install Gliff Mac in Applications.'
+fi
+if [[ $image == yes ]]; then
+    idle
+    [[ ! -L "$parent" ]] || fail 'Review the Applications symlink first.'
+    mkdir -p "$parent" || fail 'Cannot create Applications. Install manually.'
+    if [[ $mode == update ]] && exists "$helper"; then
+        [[ ! -L "$HOME/.local" && ! -L "$HOME/.local/bin" && ! -L "$helper" && -f "$helper" ]] && cmp -s "$app/Contents/Resources/gliff-mac" "$helper" || fail 'Customized helper; no update applied. Review it on the Mac.'
+    fi
+    work=$(mktemp -d "$parent/.gliff-install.XXXXXXXX") || fail 'Applications is not writable. Update manually on the Mac.'
+    mount="$work/volume"; dmg="$work/release.dmg"; staged="$work/Gliff Mac.app"
+    backup="$work/previous.app"; attached=no
+    cleanup() {
+        if [[ $attached == yes ]]; then hdiutil detach "$mount" >/dev/null || return 1; fi
+        rm -f "$dmg"
+        if exists "$backup"; then
+            if ! exists "$app"; then mv -n "$backup" "$app"; fi
+            if exists "$backup"; then report rollback "$backup"; fi
+        fi
+        if exists "$staged"; then rm -rf "$staged"; fi
+        rmdir "$mount" "$work" 2>/dev/null || :
+    }
+    trap cleanup EXIT
+    cat > "$dmg"
+    codesign --verify --strict -R="$requirement" "$dmg" || fail 'Invalid release image signature or team.'
+    spctl --assess --type open --context context:primary-signature "$dmg" || fail 'Gatekeeper rejected the image.'
+    hdiutil verify "$dmg" >/dev/null || fail 'Damaged disk image.'
+    mkdir "$mount"
+    hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "$dmg" </dev/null >/dev/null || fail 'Could not mount image.'
+    attached=yes
+    verify "$mount/Gliff Mac.app"
+    ditto "$mount/Gliff Mac.app" "$staged"
+    verify "$staged"; build "$staged"
+    (( number > old )) || fail 'Not a newer build. No changes made.'
+    hdiutil detach "$mount" >/dev/null || fail 'Could not detach image.'
+    attached=no
+    idle
+    if (( old )); then
+        verify "$app"; build "$app"; [[ $number == "$old" ]] || fail 'Installed build changed. Retry.'
+        mv -n "$app" "$backup"
+    fi
+    ! exists "$app" || fail 'Destination changed. Review Applications.'
+    mv -n "$staged" "$app"
+    ! exists "$staged" || fail 'Install failed. Review Applications.'
+    report installed "$app"
+    verify "$app"
+fi
+bundle="$app/Contents"
+version=$(plutil -extract CFBundleShortVersionString raw -o - "$bundle/Info.plist")
+report app "$app"; report version "$version"
+source="$bundle/Resources/gliff-mac"
+if [[ -L "$HOME/.local" || -L "$HOME/.local/bin" || -L "$helper" ]]; then
+    report helper conflict
+elif ! exists "$helper" && [[ $mode != doctor ]]; then
+    mkdir -p "${helper%/*}"
+    (
+        tmp=$(mktemp "${helper%/*}/.gliff-helper.XXXXXXXX")
+        trap 'rm -f "$tmp"' EXIT
+        cat "$source" > "$tmp"
+        chmod 700 "$tmp"
+        ln "$tmp" "$helper" || fail 'Cannot create SSH helper; review ~/.local/bin.'
+    )
+    report helper installed
+elif ! exists "$helper"; then report helper missing
+elif [[ -f "$helper" && -x "$helper" ]] && cmp -s "$source" "$helper"; then report helper ready
+elif [[ $mode == update && -f "$helper" ]] && cmp -s "$backup/Contents/Resources/gliff-mac" "$helper"; then
+    (
+        tmp=$(mktemp "${helper%/*}/.gliff-helper.XXXXXXXX")
+        trap 'rm -f "$tmp"' EXIT
+        cat "$source" > "$tmp"; chmod 700 "$tmp"
+        cmp -s "$backup/Contents/Resources/gliff-mac" "$helper" || fail 'Helper changed. Review before updating.'
+        mv -f "$tmp" "$helper"
+    )
+    report helper updated
+else report helper conflict
+fi
+# Only an explicit setup may launch the verified app, and only in the
+# matching console account. Doctor and update never start it.
+if [[ $mode == setup && $(stat -f %Su /dev/console 2>/dev/null || :) == "$(id -un)" ]] && ! pgrep -x GliffMac >/dev/null; then
+    open -g "$app" </dev/null || fail 'Open Gliff Mac in the logged-in account.'
+    for i in {1..30}; do
+        if "$source" --status </dev/null >/dev/null 2>&1; then break; fi
+        sleep .2
+    done
+fi
+# Never pass an unknown subcommand to older GUI builds.
+if [[ $version =~ ^0\.([0-9]+)\.[0-9]+$ && ${BASH_REMATCH[1]} -ge 7 || $version =~ ^[1-9][0-9]*\. ]]; then
+    if details=$("$bundle/MacOS/GliffMac" doctor --json </dev/null); then code=0; else code=$?; fi
+    report doctor "${details//$'\n'/ }"; report doctor_exit "$code"
+fi
+if status=$("$source" --status </dev/null 2>/dev/null); then report status "$status"; else report status unavailable; fi
+"""
+
+
+def manage(args):
+    mode=args[0]
+    parser=argparse.ArgumentParser(prog='gliff-mac '+mode)
+    parser.add_argument('host',metavar='HOST')
+    parser.add_argument('--json',action='store_true')
+    if mode!='doctor':
+        parser.add_argument('--dmg',type=pathlib.Path,metavar='FILE',required=mode=='update')
+    opts=parser.parse_args(args[1:]); host=opts.host
+    try: folder=endpoint(host)
+    except SystemExit as exc:
+        if not opts.json: raise
+        print(json.dumps(dict(command=mode,ok=False,error=str(exc))))
+        raise SystemExit(1) from None
+    image=getattr(opts,'dmg',None)
+    result=dict(command=mode,host=host,device_key=(folder/'device').is_file(),
+                gliff=os.access('/usr/bin/gliff',os.X_OK))
+    try:
+        team_id=os.environ.get('GLIFF_MAC_TEAM_ID','')
+        if not re.fullmatch(r'[A-Z0-9]{10}',team_id):
+            raise ValueError('Set GLIFF_MAC_TEAM_ID to the trusted Developer ID Team ID (10 uppercase letters or digits).')
+        command=shlex.join(['/bin/bash','-c',REMOTE,'gliff-mac',mode,'yes' if image else 'no',team_id])
+        if image and not image.is_file(): raise ValueError('Expected a regular local DMG file.')
+        with open(image or os.devnull,'rb') as stream:
+            proc=sp.run(SSH+[host,command],stdin=stream,capture_output=True,text=True,
+                        errors='replace',timeout=600 if image else 45)
+        for line in proc.stdout.splitlines():
+            key,sep,value=line.partition('\t')
+            if sep and key in ('error','installed','rollback','app','version','helper','status','doctor','doctor_exit'):
+                result[key]=value
+        if proc.returncode:
+            result.setdefault('error',proc.stderr.strip()[-600:] or 'SSH or Mac command failed. Check known host, key login and network connectivity.')
+        elif 'status' not in result:
+            result['error']='Incomplete SSH response. Check the alias and Mac shell.'
+        if 'doctor' in result:
+            details=json.loads(result['doctor'])
+            if not isinstance(details,dict): raise ValueError('Invalid Mac doctor response.')
+            result['doctor']=details
+            result['doctor_exit']=int(result['doctor_exit'])
+    except sp.TimeoutExpired:
+        result['error']='SSH timed out. Inspect Applications and .gliff-install.* on the Mac before retrying.'
+    except (ValueError,OSError,KeyError) as exc:
+        result['error']=str(exc)
+    steps=[]
+    if result.get('helper')=='conflict':
+        result.setdefault('error','Review ~/.local/bin/gliff-mac and parent paths on the Mac. Move conflicts aside manually, then rerun setup.')
+    elif result.get('helper')=='missing':
+        result.setdefault('error','SSH helper missing. Run gliff-mac setup '+host+'.')
+    if result.get('rollback'):
+        steps.append('To roll back, quit when idle, move the new app aside and restore the rollback copy at its original path and its Contents/Resources/gliff-mac helper if updated.')
+    details=result.get('doctor') if isinstance(result.get('doctor'),dict) else {}
+    if 'status' in result:
+        if isinstance(details.get('steps'),list):
+            steps.extend(details['steps'])
+        else:
+            if result['status']=='unavailable': steps.append('Open Gliff Mac in Applications on the logged-in Mac.')
+            if 'screen=granted' not in result['status'] or 'accessibility=granted' not in result['status']:
+                steps.append('On the Mac, review Screen Recording and Accessibility in Setup & Permissions.')
+        if not result['device_key']:
+            steps.append('Choose Pair New Device → Start Pairing, run gliff-mac pair '+host+', then compare the full SHA256 fingerprints before approving.')
+        steps.append('Verify trust without sharing: gliff-mac check '+host)
+        if not result['gliff']: steps.append('Install stock Gliff at /usr/bin/gliff on Linux before connecting.')
+    result.update(next=steps,ok='error' not in result and not (mode=='doctor' and
+                  (result.get('doctor_exit') or result.get('status')=='unavailable' or
+                   details.get('ready_for_control') is False)))
+    if opts.json: print(json.dumps(result))
+    else:
+        for key,value in result.items():
+            if key!='next': print(f'{key}: {value}')
+        for step in steps: print(step)
+    if not result['ok']: raise SystemExit(1)
+
+
+# Keep the client self-contained: the Mac streams this one file over SSH.
+ICON = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+<defs><linearGradient id="bg" x2=".6" y2="1"><stop stop-color="#857aff"/><stop offset="1" stop-color="#10133d"/></linearGradient></defs>
+<rect x="5" y="5" width="118" height="118" rx="30" fill="url(#bg)"/>
+<path d="M97 49V45Q97 31 82 31H45Q30 31 30 46V66Q30 80 45 80H71M97 67V60H65M52 94H72" fill="none" stroke="white" stroke-width="10" stroke-linecap="round"/>
+<path d="M77 66L110 80 97 84 106 96 98 102 89 90 82 102Z" fill="#52f2ce" stroke="#171949" stroke-width="3" stroke-linejoin="round"/>
+</svg>
+'''
+
+
+def publish(path, text):
+    # Never replace a user's custom entry, even if created during installation.
+    import tempfile
+    path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent) as staged:
+        staged.write(text.encode()); staged.flush()
+        try: os.link(staged.name,path)
+        except FileExistsError:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size!=len(text.encode()) or path.read_bytes()!=text.encode():
+                raise FileExistsError(f'Existing file left unchanged: {path}') from None
+
+
+def launcher(host):
+    folder=endpoint(host)
+    if not (folder/'device').is_file(): raise ValueError('Pair this Mac first.')
+    exe=pathlib.Path.home()/'.local/bin/gliff-mac'
+    if not exe.is_file() or not os.access(exe,os.X_OK): raise ValueError(f'Install {exe} first.')
+    if not re.fullmatch(r'[/a-zA-Z0-9_. +@-]+',str(exe)): raise ValueError('Unsupported launcher executable path.')
+    data=pathlib.Path(os.environ.get('XDG_DATA_HOME') or '.')
+    if not data.is_absolute(): data=pathlib.Path.home()/'.local/share'
+    name='Gliff Mac — '+host[0].upper()+host[1:]
+    entry=data/'applications'/f'gliff-mac-{host}.desktop'
+    publish(data/'icons/hicolor/scalable/apps/gliff-mac.svg',ICON)
+    publish(entry,f'''[Desktop Entry]
+Type=Application
+Name={name}
+GenericName=Remote Desktop
+Comment=Control {host} over SSH without clipboard sharing
+Exec="{exe}" {host}
+Icon=gliff-mac
+Terminal=false
+Categories=Network;RemoteAccess;
+Keywords=Gliff;Mac;SSH;Remote;Desktop;{host};
+''')
+    print(f'Launcher ready: {name}')
+
+
+def main(args):
+    os.umask(0o077)
+    if pathlib.Path(sys.argv[0]).name=='ssh':
+        host=os.environ.get('GLIFF_MAC_ALIAS','')
+        mode=os.environ.get('GLIFF_MAC_MODE','')
+        tail=['--',host,'gliff-'+mode,'--stdio']
+        if mode in ('device-text','device-control') and (args[-4:]==tail or args[-6:]==tail+['--output','auto']):
+            return exchange(host,mode)
+        os.execv('/usr/bin/ssh',['ssh',*args])
+    if len(args)>=2 and args[0] in ('setup','update','doctor') and args[1] not in ('--clipboard','--no-clipboard'):
+        return manage(args)
+    if len(args)>=2 and args[0]=='launcher' and args[1] not in ('--clipboard','--no-clipboard'):
+        if len(args)!=2: sys.exit('gliff-mac launcher HOST')
+        try: return launcher(args[1])
+        except (OSError,ValueError) as exc: sys.exit(str(exc))
+    if len(args)==2 and args[0]=='pair':
+        exchange(args[1],'pair')
+        if sys.platform=='linux' and pathlib.Path(__file__).resolve()==(pathlib.Path.home()/'.local/bin/gliff-mac').resolve():
+            try: launcher(args[1])
+            except (OSError,ValueError) as exc: print(f'Paired, but launcher not installed: {exc}',file=sys.stderr)
+        return
+    if len(args)==2 and args[0]=='check':
+        return exchange(args[1],'device-check')
+    if len(args) not in (1,2) or (len(args)==2 and args[1] not in ('--clipboard','--no-clipboard')):
+        sys.exit('gliff-mac setup HOST [--dmg FILE] | update HOST --dmg FILE | doctor HOST [--json] | pair HOST | launcher HOST | check HOST | HOST [--clipboard]')
+    host=args[0]; folder=endpoint(host)
+    if not (folder/'device').is_file(): sys.exit('Run gliff-mac pair HOST first.')
+    text=args[1:]==['--clipboard']; mode='device-text' if text else 'device-control'
+    link=folder/'ssh'; source=pathlib.Path(__file__).resolve()
+    if not os.path.lexists(link): link.symlink_to(source)
+    if not link.is_symlink() or link.resolve()!=source: sys.exit('Unexpected Gliff adapter path.')
+    os.environ.update(GLIFF_MAC_ALIAS=host,GLIFF_MAC_MODE=mode,PATH=str(folder)+':'+os.environ['PATH'])
+    os.execv('/usr/bin/gliff',['gliff','--video','cpu',*([] if text else ['--no-clipboard']),'--server-bin','gliff-'+mode,host])
+
+if __name__=='__main__': main(sys.argv[1:])

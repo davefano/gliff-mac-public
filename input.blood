@@ -1,0 +1,26 @@
+namespace gliffmac
+
+priv fn handle_input(b: [u8]) needs { Mac } fails { cbor.Error } {
+    let d = cbor.Decoder.standard(b)?
+    if d.array(b)? != .Some(2) { return }
+    let kind = d.u64(b)?
+    let n = d.array(b)?
+    if kind == 3 && n == .Some(2) {
+        let x = d.f64(b)?
+        let y = d.f64(b)?
+        d.expect_end()?
+        Mac.input(3,0,x,y)
+    } else if (kind == 2 || kind == 4) && n == .Some(2) {
+        let code = d.u64(b)?
+        let pressed = d.bool(b)?
+        d.expect_end()?
+        if code <= 274 { Mac.input(kind.to_u32(),code.to_u32(),if pressed { 1.0 } else { 0.0 },0.0) }
+    } else if kind == 5 && n == .Some(4) {
+        let axis = d.u64(b)?
+        let delta = d.f64(b)?
+        d.skip(b)?
+        let stop = d.bool(b)?
+        d.expect_end()?
+        if !stop && axis <= 1 { Mac.input(5,axis.to_u32(),delta,0.0) }
+    }
+}

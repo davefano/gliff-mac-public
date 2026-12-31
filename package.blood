@@ -1,0 +1,15 @@
+Package {
+    name: "gliffmac"
+    version: "0.8.1"
+    entry: "gliffmac.main"
+    toolchain: "0.0.28"
+    ffi: Ffi {
+        symbols: ["gliffmac_*"]
+        macos: Link {
+            c_sources: ["native/mac.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["IOKit", "ApplicationServices", "AppKit", "ServiceManagement", "CoreGraphics", "CoreMedia", "CoreVideo", "Foundation", "VideoToolbox", "ScreenCaptureKit"]
+        }
+    }
+    deps: [Dep { name: "cbor", source: .Blood }, Dep { name: "mcp", source: .Blood }, Dep { name: "mcp.stdio", source: .Blood, caps: [.Stdio] }]
+}

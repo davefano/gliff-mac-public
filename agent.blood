@@ -1,0 +1,80 @@
+namespace gliffmac
+
+priv const AGENT_VERSION: str = "0.8.1"
+
+priv fn report_kind(name: str) -> u32 {
+    if name == "status" { return 1 }
+    if name == "permissions" { return 2 }
+    if name == "devices" { return 3 }
+    if name == "performance" { return 4 }
+    if name == "doctor" { return 5 }
+    0
+}
+
+priv fn report_json(kind: u32) -> str needs { Mac } {
+    let buf: Vec<u8> = Vec.filled(65536, 0)
+    let n = Mac.report(kind, mut buf).to_u64()
+    if n == 0 || n > buf.len() { return "" }
+    std.text.from_utf8_slice(buf[0..n]) ?? ""
+}
+
+priv fn diagnostic_tool(name: str, description: str) -> mcp.Tool {
+    mcp.Tool.new(name.clone(), description.clone(), mcp.Schema.empty_object()).with_annotations(mcp.Tool.Annotations {
+        read_only_hint: .Some(true), destructive_hint: .Some(false), open_world_hint: .Some(false)
+    })
+}
+
+priv fn serve_agent() -> u8 needs { Mac, std.sys.Stdio } fails { mcp.Error, mcp.stdio.Error } {
+    let catalog = mcp.Catalog.new(mcp.Catalog.Spec { tools: [
+        diagnostic_tool("status", "Read local Gliff Mac host and session state without opening a viewer."),
+        diagnostic_tool("permissions", "Read the running host's screen and input permission status. Never prompts."),
+        diagnostic_tool("devices", "List local paired device names and pause state. No keys or addresses."),
+        diagnostic_tool("performance", "Read live video metrics if a session exists; ACK is not end-to-end latency."),
+        diagnostic_tool("doctor", "Check local helper, host and permissions. Return setup steps without applying changes.")
+    ] })?
+    let session = mcp.Session.new(mcp.Session.Config.new("gliff-mac", AGENT_VERSION.clone()), move catalog)?
+    let runner = mcp.stdio.Runner.new()
+    while runner.next(mut session)? is .Some(event) {
+        match move event {
+            .CallTool(call) => {
+                let kind = report_kind(call.name)
+                let reply = if kind == 0 || call.arguments_raw != "{}" {
+                    mcp.Tool.Result.error("Expected a diagnostic name and no arguments.")
+                } else {
+                    let json = report_json(kind)
+                    if json == "" { mcp.Tool.Result.error("Diagnostic unavailable") }
+                    else {
+                        let object = mcp.JsonObject.parse(json)?
+                        let result = mcp.Tool.Result.text(move json)
+                        result.structured = .Some(object.into_value())
+                        result
+                    }
+                }
+                let _ = session.reply_tool(call.id, move reply)
+            }
+            _ => ()
+        }
+    }
+    0
+}
+
+priv fn print_report(text: str) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(text)?
+    std.sys.Stdio.write_out("\n")?
+    0
+}
+
+priv fn agent_command(args: Vec<str>) -> u8 needs { Mac, std.sys.Stdio } {
+    if args.len() == 1 {
+        if args[0] == "mcp" { return serve_agent() ?? 1 }
+        if args[0] == "--version" { return print_report(AGENT_VERSION) ?? 1 }
+        if args[0] == "--help" {
+            return print_report("gliff-mac status|doctor|permissions|devices|performance [--json] | mcp | --version") ?? 1
+        }
+    }
+    let kind = report_kind(args[0])
+    if kind == 0 || args.len() > 2 || (args.len() == 2 && args[1] != "--json") { return 64 }
+    let json = report_json(kind)
+    if json == "" { return 1 }
+    print_report(json) ?? 1
+}

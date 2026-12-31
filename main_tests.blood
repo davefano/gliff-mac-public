@@ -1,0 +1,61 @@
+namespace gliffmac
+
+test "Gliff v1 published client Hello" {
+    assert (hello([0x82,0,0x83,1,0x61,0x6b,0x85,0x81,1,0x19,15,0,0x19,8,0x70,0x82,1,2,0x81,0x61,0x66]) ?? 0) == (3840 << 32) + 2160
+}
+
+test "only matching frame ACK releases a frame" {
+    let msg: Vec<u8> = [0x82,6,0x82,0x18,42,0x19,3,0xe8]
+    assert (ack_id(msg) ?? 0) == 42
+    assert (ack_id([0x82,7,0x80]) ?? 0) == 0
+}
+
+test "bitrate falls under queue pressure and recovers on a clear path" {
+    assert bitrate(12000000,160000,50000) == 9000000
+    assert bitrate(9000000,55000,50000) == 9500000
+    assert bitrate(12000000,100000,50000) == 12000000
+}
+
+test "queue adjustments cannot overshoot the bitrate limits" {
+    assert bitrate(3796875,160000,50000) == 3000000
+    assert bitrate(23999999,55000,50000) == 24000000
+}
+
+test "timestamp zero is valid but malformed pings are not" {
+    assert (ping([0x82,11,0x81,0]) ?? .None) == .Some(0)
+    assert (ping([0x82,11,0x80]) ?? .None) == .None
+    assert (ping([0x82,11,0x81,1,2]) ?? .None) == .None
+}
+
+test "resize rejects tiny or unrepresentable bounds" {
+    assert (resize_hint([0x82,1,0x83,0x18,64,0x18,64,1]) ?? 0) == 4194368
+    assert (resize_hint([0x82,1,0x83,0x18,63,0x18,64,1]) ?? 0) == 0
+    assert (resize_hint([0x82,1,0x83,0x1a,0,1,0,0,0x18,64,1]) ?? 0) == 0
+}
+
+test "acknowledgment window is bounded on long paths" {
+    assert ack_window(10000) == 3
+    assert ack_window(50000) == 4
+    assert ack_window(180000) == 12
+    assert ack_window(135000) == 10
+    assert ack_window(200000) == 12
+    assert ack_window(20000000) == 12
+}
+
+test "frame clock absorbs poll rounding but resets after stalls" {
+    assert next_frame(100000,100800) == 116667
+    assert next_frame(116667,117000) == 133334
+    assert next_frame(133334,200000) == 216667
+}
+
+test "clip payload lengths must match and reject trailing fields" {
+    let data: Vec<u8> = [0x82,10,0x84,2,0,3,0xf5]
+    assert (clip_message(data,3) ?? .None).is_some()
+    assert (clip_message(data,2) ?? .None).is_none()
+    assert (clip_message([0x82,10,0x84,2,0,3,0xf5,0],3) ?? .None).is_none()
+}
+
+test "file offers and unexpected payloads are rejected" {
+    assert (clip_message([0x82,8,0x83,1,0x80,0x81,0x80],0) ?? .None).is_none()
+    assert (clip_message([0x82,8,0x83,1,0x80,0x80],1) ?? .None).is_none()
+}

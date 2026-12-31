@@ -1,0 +1,97 @@
+namespace gliffmac
+
+pub extern service Mac {
+    fn enable() -> i32 = "gliffmac_enable"
+    fn input(kind: u32, code: u32, x: f64, y: f64) = "gliffmac_input"
+    fn sample(bytes: u32, delay: u64, outstanding: u64) = "gliffmac_sample"
+    fn now() -> u64 = "gliffmac_now"
+    fn poll(ms: i32) -> i32 = "gliffmac_poll"
+    fn resize(w: u32, h: u32) -> u32 = "gliffmac_resize"
+    fn display_scale() -> u32 = "gliffmac_scale"
+    fn fit(w: u32, h: u32, live: i32) -> u32 = "gliffmac_fit"
+    fn keyframe() -> i32 = "gliffmac_keyframe"
+    fn force() = "gliffmac_force"
+    fn rate(bps: u32) = "gliffmac_rate"
+    fn report(kind: u32, mut dst: [u8]) -> u32 = "gliffmac_report"
+    fn menu() -> i32 = "gliffmac_menu"
+    fn worker() -> i32 = "gliffmac_worker"
+    fn clip_init(is_test: i32) -> i32 = "gliffmac_clip_init"
+    fn clip_changed() -> i32 = "gliffmac_clip_changed"
+    fn clip_read(mut dst: [u8]) -> u32 = "gliffmac_clip_read"
+    fn clip_write(src: [u8]) -> i32 = "gliffmac_clip_write"
+    fn screen(control: i32) -> i32 = "gliffmac_screen"
+    fn frame(id: u64, mut dst: [u8]) -> u32 = "gliffmac_frame"
+    fn read(mut dst: [u8]) -> i32 = "gliffmac_read"
+}
+
+priv fn supports(mut d: cbor.Decoder, b: [u8], value: u64) -> bool fails { cbor.Error } {
+    let .Some(n) = d.array(b)? else { return false }
+    if n > 64 { return false }
+    let found = false
+    for _ in 0..n {
+        if d.u64(b)? == value { found = true }
+    }
+    found
+}
+
+priv fn hello(b: [u8]) -> u64 fails { cbor.Error } {
+    let d = cbor.Decoder.standard(b)?
+    if d.array(b)? != .Some(2) || d.u64(b)? != 0 { return 0 }
+    if d.array(b)? != .Some(3) || d.u64(b)? != 1 { return 0 }
+    let _ = d.text(b)?
+    if d.array(b)? != .Some(5) || !supports(mut d, b, 1)? { return 0 }
+    let w = d.u64(b)?
+    let h = d.u64(b)?
+    if w < 640 || h < 360 || w > 4294967295 || h > 4294967295 { return 0 }
+    if !supports(mut d, b, 2)? { return 0 }
+    d.skip(b)?
+    d.expect_end()?
+    (w << 32) | h
+}
+
+// Reuse the same allocation for the length prefix and bounded CBOR body.
+priv fn receive(mut body: Vec<u8>, mut chunk: Vec<u8>, text: bool) -> bool needs { Mac } {
+    body.resize_u8(8, 0)
+    if Mac.read(mut body) == 0 { return false }
+    let n = std.bytes.load_u32_le(body, 0).to_u64()
+    let extra = std.bytes.load_u32_le(body, 4).to_u64()
+    if n == 0 || n > 1048576 || extra > 262144 || (extra > 0 && !text) { return false }
+    body.resize_u8(n, 0)
+    if Mac.read(mut body) == 0 { return false }
+    if extra > 0 && (n < 2 || body[0] != 0x82 || body[1] != 10) { return false }
+    chunk.resize_u8(extra, 0)
+    extra == 0 || Mac.read(mut chunk) != 0
+}
+
+priv fn send(body: [u8], payload: [u8]) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.new()
+    out.push_u32_le(body.len().to_u32())
+    out.push_u32_le(payload.len().to_u32())
+    out.push_bytes(body)
+    std.sys.Stdio.write_out(out)?
+    if payload.len() > 0 { std.sys.Stdio.write_out(payload)? }
+}
+
+priv fn ack_id(b: [u8]) -> u64 fails { cbor.Error } {
+    let d = cbor.Decoder.standard(b)?
+    if d.array(b)? != .Some(2) || d.u64(b)? != 6 { return 0 }
+    if d.array(b)? != .Some(2) { return 0 }
+    let id = d.u64(b)?
+    let _ = d.u64(b)?
+    d.expect_end()?
+    id
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Mac } {
+        let args = std.os.args()
+        if args.len() == 0 { return Mac.menu().to_u8() }
+        if args[0] != "--stdio" { return agent_command(args) }
+        let text = args.len() == 2 && args[1] == "--control-text"
+        let test_text = args.len() == 2 && args[1] == "--test-text"
+        let control = text || (args.len() == 2 && args[1] == "--control")
+        let live = control || (args.len() == 2 && args[1] == "--screen")
+        if live && Mac.worker() == 0 { return 77 }
+        run(live,control,text || test_text) ?? 1
+    }
+}

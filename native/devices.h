@@ -1,0 +1,92 @@
+- (BOOL)pairing { return self.pairUntil>NSProcessInfo.processInfo.systemUptime; }
+- (void)inviteDevice:(id)sender {
+    if (self.worker || self.armed || self.verifying) return;
+    if (!self.pairing) {
+        if (!self.bridgeReady) { [self showSetup:nil]; return; }
+        NSAlert *help=[NSAlert new]; help.messageText=@"Pair a Linux device";
+        help.informativeText=@"On Linux, use your existing SSH alias for this Mac in place of HOST. Install the client once, then click Start Pairing and run the command within 90 seconds.\n\ngliff-mac pair HOST\n\nCompare fingerprints before granting access.";
+        [help addButtonWithTitle:@"Start Pairing"]; [help addButtonWithTitle:@"Cancel"]; [help addButtonWithTitle:@"Copy Install Command"];
+        NSInteger choice=[help runModal];
+        if (choice==NSAlertThirdButtonReturn) {
+            NSString *cmd=@"(set -e; umask 077; mkdir -p ~/.local/bin; t=$(mktemp ~/.local/bin/.gliff.XXXXXXXX); trap 'rm -f -- \"$t\"' EXIT; ssh -o StrictHostKeyChecking=yes HOST '~/.local/bin/gliff-mac --client' > \"$t\"; test -s \"$t\"; chmod 700 \"$t\"; ln -T \"$t\" ~/.local/bin/gliff-mac)";
+            [NSPasteboard.generalPasteboard clearContents]; [NSPasteboard.generalPasteboard setString:cmd forType:NSPasteboardTypeString];
+            return;
+        }
+        if (choice!=NSAlertFirstButtonReturn || self.worker || self.armed || self.verifying) return;
+    }
+    self.generation++; self.note=nil;
+    self.pairUntil=self.pairing?0:NSProcessInfo.processInfo.systemUptime+90;
+    [self refresh];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,91*NSEC_PER_SEC),dispatch_get_main_queue(),^{ [self refresh]; });
+}
+- (void)forgetDevice:(NSMenuItem *)sender {
+    NSString *name=sender.representedObject;
+    if (!deviceName(name)) return;
+    NSAlert *alert=[NSAlert new]; alert.messageText=[NSString stringWithFormat:@"Forget %@?",name];
+    alert.informativeText=@"This ends its current session and removes future access.";
+    [alert addButtonWithTitle:@"Cancel"]; [alert addButtonWithTitle:@"Forget Device"];
+    if ([alert runModal]!=NSAlertSecondButtonReturn) return;
+    self.generation++;
+    if ([self.activeDevice isEqual:name]) [self halt:nil];
+    NSError *err=nil;
+    if (![NSFileManager.defaultManager removeItemAtPath:devicePath(self.dir,name) error:&err]) [[NSAlert alertWithError:err] runModal];
+    [self refresh];
+}
+- (void)syncDevices {
+    self.invite.title=self.pairing?@"Cancel Pairing":@"Pair New Device…";
+    self.invite.enabled=!self.worker && !self.armed && !self.verifying;
+    [self.devices removeAllItems];
+    self.devicePause=[self row:self.devices title:self.devicesPaused?@"Resume Paired Devices":@"Pause Paired Devices" icon:nil action:@selector(toggleDevices:)];
+    [self.devices addItem:NSMenuItem.separatorItem];
+    for (NSString *name in pairedNames(self.dir)) {
+        NSMenuItem *item=[self row:self.devices title:[NSString stringWithFormat:@"Forget %@…",name] icon:nil action:@selector(forgetDevice:)];
+        item.representedObject=name;
+    }
+    self.devicesRow.hidden=self.devices.numberOfItems<=2 && !self.devicesPaused;
+    self.devicesRow.title=self.devicesPaused?@"Paired Devices · Paused":@"Paired Devices";
+}
+- (BOOL)devicesPaused { return [NSUserDefaults.standardUserDefaults boolForKey:@"PausePairedDevices"]; }
+- (void)toggleDevices:(id)sender {
+    self.generation++;
+    [NSUserDefaults.standardUserDefaults setBool:!self.devicesPaused forKey:@"PausePairedDevices"];
+    if (self.devicesPaused && self.activeDevice) [self halt:nil];
+    [self refresh];
+}
+- (BOOL)confirmDevice:(NSDictionary *)proof {
+    NSAlert *alert=[NSAlert new]; alert.messageText=[NSString stringWithFormat:@"Trust %@?",proof[@"name"]];
+    alert.informativeText=[NSString stringWithFormat:@"Compare this fingerprint with the one on your device. Only approve an exact match. This grants screen, keyboard, mouse and optional text clipboard access on future connections.\n\n%@",proof[@"fingerprint"]];
+    [alert addButtonWithTitle:@"Cancel"]; [alert addButtonWithTitle:@"Trust Device"];
+    [NSApp activate]; return [alert runModal]==NSAlertSecondButtonReturn;
+}
+- (void)handleDevice:(int)fd mode:(NSString *)mode {
+    BOOL pair=[mode isEqual:@"pair"];
+    if (self.verifying || (pair ? (!self.pairing || self.worker || self.armed) : (self.devicesPaused || self.pairing))) { close(fd); return; }
+    self.verifying=YES;
+    NSUInteger generation=self.generation;
+    NSString *dir=self.dir;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+        NSDictionary *proof=deviceProof(fd,mode,dir);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSString *name=proof[@"name"];
+            if (proof && self.generation==generation && pair && self.pairing && !self.worker && !self.armed) {
+                NSString *path=devicePath(dir,name);
+                BOOL exists=[NSFileManager.defaultManager fileExistsAtPath:path];
+                if (exists) dprintf(fd,"name-in-use\n");
+                else if ([self confirmDevice:proof] && self.pairing && self.generation==generation && !self.worker && !self.armed) {
+                    char c;
+                    if (recv(fd,&c,1,MSG_DONTWAIT|MSG_PEEK)<0 && errno==EAGAIN && [proof[@"record"] writeToFile:path options:NSDataWritingWithoutOverwriting error:NULL]) {
+                        self.note=[NSString stringWithFormat:@"Paired · %@",name]; dprintf(fd,"paired\n");
+                    }
+                }
+                self.pairUntil=0;
+            } else if (proof && !pair && self.generation==generation && !self.devicesPaused && !self.pairing && [NSFileManager.defaultManager fileExistsAtPath:devicePath(dir,name)]) {
+                if ([mode isEqual:@"device-check"]) dprintf(fd,"trust-ok\n");
+                else if (!self.worker) {
+                    self.verifying=NO;
+                    [self startClient:fd mode:mode device:name]; return;
+                }
+            }
+            self.verifying=NO; close(fd); [self refresh];
+        });
+    });
+}

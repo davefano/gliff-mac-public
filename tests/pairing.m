@@ -1,0 +1,27 @@
+// Isolated socketpair host. No GUI, real host listeners or worker launch.
+#include "../native/mac.m"
+@interface PairFixture: GliffHost
+@property BOOL approve;
+@end
+@implementation PairFixture
+- (void)refresh {}
+- (BOOL)devicesPaused { return getenv("TEST_PAUSED")!=NULL; }
+- (BOOL)confirmDevice:(NSDictionary *)proof {
+    assert([proof[@"fingerprint"] hasPrefix:@"SHA256:"]);
+    if (getenv("TEST_EXPIRE")) self.pairUntil=0;
+    if (getenv("TEST_CANCEL")) self.generation++;
+    return self.approve;
+}
+- (void)startClient:(int)fd mode:(NSString *)mode device:(NSString *)name {
+    dprintf(fd,"%s\n",mode.UTF8String); close(fd);
+}
+@end
+int main(int argc,char **argv) { @autoreleasepool {
+    assert(argc==3); signal(SIGPIPE,SIG_IGN); alarm(15); umask(077);
+    PairFixture *h=[PairFixture new]; h.dir=[NSString stringWithUTF8String:argv[1]];
+    h.approve=getenv("TEST_REJECT")==NULL;
+    if (!getenv("TEST_CLOSED")) h.pairUntil=NSProcessInfo.processInfo.systemUptime+10;
+    [h handleDevice:0 mode:[NSString stringWithUTF8String:argv[2]]];
+    if (!h.verifying) return 0;
+    dispatch_main();
+} }
