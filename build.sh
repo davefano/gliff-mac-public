@@ -9,6 +9,7 @@ mkdir -p "$app/Contents/Resources/notices/blood"
 install -m644 notices/blood/* "$app/Contents/Resources/notices/blood/"
 install -m644 assets/GliffMac.icns "$app/Contents/Resources/GliffMac.icns"
 install -m755 gliff-mac "$app/Contents/Resources/gliff-mac"
+install -m755 client/gliff-audio "$app/Contents/Resources/gliff-audio"
 install -m644 client/gliff-mac "$app/Contents/Resources/gliff-client"
 test "$(wc -c <client/gliff-mac)" -lt 32768
 for skill in gliff-mac gliff-mac-troubleshoot gliff-mac-fleet; do

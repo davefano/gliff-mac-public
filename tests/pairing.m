@@ -1,5 +1,9 @@
 // Isolated socketpair host. No GUI, real host listeners or worker launch.
 #include "../native/mac.m"
+@interface ActiveFixture: NSTask @end
+@implementation ActiveFixture
+- (BOOL)isRunning { return YES; }
+@end
 @interface PairFixture: GliffHost
 @property BOOL approve;
 @end
@@ -16,6 +20,7 @@
     if (getenv("TEST_CHANGED")) self.generation++;
     return getenv("TEST_ALLOW_ONCE")!=NULL;
 }
+- (void)startAudio:(int)fd { dprintf(fd,"audio-approved\n"); close(fd); }
 - (void)startClient:(int)fd mode:(NSString *)mode device:(NSString *)name {
     dprintf(fd,"%s\n",mode.UTF8String); close(fd);
 }
@@ -23,6 +28,10 @@
 int main(int argc,char **argv) { @autoreleasepool {
     assert(argc==3); signal(SIGPIPE,SIG_IGN); alarm(15); umask(077);
     PairFixture *h=[PairFixture new]; h.dir=[NSString stringWithUTF8String:argv[1]];
+    if (getenv("TEST_VIEWER")) {
+        h.worker=[ActiveFixture new]; h.sharing=YES; h.interactive=YES;
+        h.activeDevice=@(getenv("TEST_VIEWER"));
+    }
     h.approve=getenv("TEST_REJECT")==NULL;
     if (!getenv("TEST_CLOSED")) h.pairUntil=NSProcessInfo.processInfo.systemUptime+10;
     [h handleDevice:0 mode:[NSString stringWithUTF8String:argv[2]]];

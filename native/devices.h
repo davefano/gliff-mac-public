@@ -19,6 +19,19 @@
     [self refresh];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,91*NSEC_PER_SEC),dispatch_get_main_queue(),^{ [self refresh]; });
 }
+- (NSString *)profileKey:(NSString *)name { return [@"DisplayMode." stringByAppendingString:name]; }
+- (NSInteger)displayMode:(NSString *)name {
+    if (!name || !deviceName(name)) return 0;
+    NSInteger mode=[NSUserDefaults.standardUserDefaults integerForKey:[self profileKey:name]];
+    return mode==1 || mode==2 ? mode : 0;
+}
+- (void)chooseDisplay:(NSMenuItem *)item {
+    NSString *name=item.representedObject;
+    if (!self.canChangeDisplay || !deviceName(name) || ![pairedNames(self.dir) containsObject:name]) return;
+    if (item.tag==0) [NSUserDefaults.standardUserDefaults removeObjectForKey:[self profileKey:name]];
+    else if (item.tag==1 || item.tag==2) [NSUserDefaults.standardUserDefaults setInteger:item.tag forKey:[self profileKey:name]];
+    [self refresh];
+}
 - (void)forgetDevice:(NSMenuItem *)sender {
     NSString *name=sender.representedObject;
     if (!deviceName(name)) return;
@@ -30,6 +43,7 @@
     if ([self.activeDevice isEqual:name]) [self halt:nil];
     NSError *err=nil;
     if (![NSFileManager.defaultManager removeItemAtPath:devicePath(self.dir,name) error:&err]) [[NSAlert alertWithError:err] runModal];
+    else [NSUserDefaults.standardUserDefaults removeObjectForKey:[self profileKey:name]];
     [self refresh];
 }
 - (void)syncDevices {
@@ -39,7 +53,16 @@
     self.devicePause=[self row:self.devices title:self.devicesPaused?@"Resume Paired Devices":@"Pause Paired Devices" icon:nil action:@selector(toggleDevices:)];
     [self.devices addItem:NSMenuItem.separatorItem];
     for (NSString *name in pairedNames(self.dir)) {
-        NSMenuItem *item=[self row:self.devices title:[NSString stringWithFormat:@"Forget %@…",name] icon:nil action:@selector(forgetDevice:)];
+        NSMenuItem *parent=[self row:self.devices title:name icon:@"desktopcomputer" action:NULL];
+        NSMenu *device=[[NSMenu alloc] initWithTitle:name]; device.autoenablesItems=NO; parent.submenu=device;
+        [device addItem:[NSMenuItem sectionHeaderWithTitle:@"Display for this device"]];
+        NSArray *labels=@[@"Use Video menu default",@"Mirror main display",@"Virtual display · not private"];
+        for (NSInteger i=0;i<3;i++) {
+            NSMenuItem *choice=[self row:device title:labels[i] icon:nil action:@selector(chooseDisplay:)];
+            choice.tag=i; choice.representedObject=name; choice.enabled=self.canChangeDisplay; choice.state=i==[self displayMode:name];
+        }
+        [device addItem:NSMenuItem.separatorItem];
+        NSMenuItem *item=[self row:device title:[NSString stringWithFormat:@"Forget %@…",name] icon:nil action:@selector(forgetDevice:)];
         item.representedObject=name;
     }
     self.devicesRow.hidden=self.devices.numberOfItems<=2 && !self.devicesPaused;
@@ -70,8 +93,36 @@
     [alert addButtonWithTitle:@"Cancel"]; [alert addButtonWithTitle:@"Allow Once"];
     [NSApp activate]; return [alert runModal]==NSAlertSecondButtonReturn;
 }
+- (void)stopAudio {
+    if (self.audioWorker.running) [self.audioWorker terminate];
+    self.audioWorker=nil;
+}
+- (void)endAudio:(id)sender { [self stopAudio]; [self refresh]; }
+- (BOOL)canStartAudio:(NSString *)name viewer:(NSTask *)viewer {
+    return viewer && viewer==self.worker && viewer.running && self.sharing && self.interactive &&
+        !self.audioWorker && [self.activeDevice isEqual:name] && !self.devicesPaused && !self.pairing;
+}
+- (void)startAudio:(int)fd {
+    int out=dup(fd);
+    if (out<0) { close(fd); return; }
+    NSTask *task=[NSTask new];
+    task.executableURL=NSBundle.mainBundle.executableURL;
+    task.arguments=@[@"--stdio",@"--audio"];
+    task.environment=[self workerEnvironment:NSProcessInfo.processInfo.environment live:NO];
+    NSFileHandle *input=[[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
+    NSFileHandle *output=[[NSFileHandle alloc] initWithFileDescriptor:out closeOnDealloc:YES];
+    task.standardInput=input; task.standardOutput=output; task.standardError=NSFileHandle.fileHandleWithNullDevice;
+    task.terminationHandler=^(NSTask *ended) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self.audioWorker==ended) { self.audioWorker=nil; [self refresh]; }
+        });
+    };
+    if ([task launchAndReturnError:NULL]) self.audioWorker=task;
+    [input closeFile]; [output closeFile]; [self refresh];
+}
 - (void)handleDevice:(int)fd mode:(NSString *)mode {
     BOOL pair=[mode isEqual:@"pair"];
+    NSTask *viewer=[mode isEqual:@"device-audio"] ? self.worker : nil;
     if (self.verifying || (pair ? (!self.pairing || self.worker || self.armed) : (self.devicesPaused || self.pairing))) { close(fd); return; }
     self.verifying=YES;
     NSUInteger generation=self.generation;
@@ -93,7 +144,13 @@
                 self.pairUntil=0;
             } else if (proof && !pair && self.generation==generation && !self.devicesPaused && !self.pairing && [NSFileManager.defaultManager fileExistsAtPath:devicePath(dir,name)]) {
                 if ([mode isEqual:@"device-check"]) dprintf(fd,"trust-ok\n");
-                else if (!self.worker && !self.armed &&
+                else if ([mode isEqual:@"device-audio"]) {
+                    if ([self canStartAudio:name viewer:viewer] && [self allowExtra:mode device:name] &&
+                        self.generation==generation && [self canStartAudio:name viewer:viewer] &&
+                        [NSFileManager.defaultManager fileExistsAtPath:devicePath(dir,name)]) {
+                        self.verifying=NO; [self startAudio:fd]; return;
+                    }
+                } else if (!self.worker && !self.armed &&
                     ([mode isEqual:@"device-control"] || [mode isEqual:@"device-text"] || [self allowExtra:mode device:name]) &&
                     !self.worker && !self.armed && !self.pairing && self.generation==generation && !self.devicesPaused &&
                     [NSFileManager.defaultManager fileExistsAtPath:devicePath(dir,name)]) {

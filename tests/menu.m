@@ -9,6 +9,7 @@
 - (NSString *)bridgeSource { return @".build/Gliff Mac.app/Contents/Resources/gliff-mac"; }
 - (BOOL)virtualRequested { return self.fixtureVirtual; }
 - (void)setVirtualRequested:(BOOL)value { self.fixtureVirtual=value; }
+- (NSInteger)displayMode:(NSString *)name { return [name isEqual:@"extend"] ? 2 : [name isEqual:@"mirror"] ? 1 : 0; }
 - (void)refresh {} // No TCC checks in the offscreen fixture.
 @end
 int main(int argc,char **argv) { @autoreleasepool {
@@ -32,7 +33,11 @@ int main(int argc,char **argv) { @autoreleasepool {
     assert([h.virtualDisplay.title isEqual:@"Virtual Display"] && !h.virtualRequested);
     NSDictionary *env=@{@"GLIFF_VIRTUAL_DISPLAY":@"inherited", @"OTHER":@"keep"};
     assert(![h workerEnvironment:env live:YES][@"GLIFF_VIRTUAL_DISPLAY"]);
+    assert([[h workerEnvironment:env live:YES device:@"extend"][@"GLIFF_VIRTUAL_DISPLAY"] isEqual:@"1"]);
+    assert(![h workerEnvironment:env live:NO device:@"extend"][@"GLIFF_VIRTUAL_DISPLAY"]);
+    assert(![h workerEnvironment:env live:YES device:@"other"][@"GLIFF_VIRTUAL_DISPLAY"]);
     [h toggleVirtualDisplay:nil]; assert(h.virtualRequested);
+    assert(![h workerEnvironment:env live:YES device:@"mirror"][@"GLIFF_VIRTUAL_DISPLAY"]);
     assert([[h workerEnvironment:env live:YES][@"GLIFF_VIRTUAL_DISPLAY"] isEqual:@"1"]);
     assert(![h workerEnvironment:env live:NO][@"GLIFF_VIRTUAL_DISPLAY"]);
     assert([[h workerEnvironment:env live:NO][@"OTHER"] isEqual:@"keep"]);

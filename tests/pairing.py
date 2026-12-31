@@ -34,6 +34,10 @@ with tempfile.TemporaryDirectory() as d:
     assert request('device-check',key,TEST_CLOSED='1')==b'trust-ok\n'
     for mode in ['device-control','device-text']:
         assert request(mode,key,TEST_CLOSED='1')==mode.encode()+b'\n'
+    assert not request('device-audio',key,TEST_CLOSED='1',TEST_ALLOW_ONCE='1')
+    assert not request('device-audio',key,TEST_CLOSED='1',TEST_VIEWER='other',TEST_ALLOW_ONCE='1')
+    assert not request('device-audio',key,TEST_CLOSED='1',TEST_VIEWER='linux')
+    assert request('device-audio',key,TEST_CLOSED='1',TEST_VIEWER='linux',TEST_ALLOW_ONCE='1')==b'audio-approved\n'
     for mode in ['device-rich','device-files']:
         assert not request(mode,key,TEST_CLOSED='1')
         assert not request(mode,bad,TEST_CLOSED='1',TEST_ALLOW_ONCE='1')

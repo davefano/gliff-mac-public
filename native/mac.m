@@ -201,6 +201,9 @@ int32_t gliffmac_read(uint8_t *dst, size_t n) {
     return 1;
 }
 
+#include "cursor.h"
+#include "audio.h"
+int32_t gliffmac_audio(void) { return gliffAudio(); }
 #include "input.h"
 #include "clipboard.h"
 #include "menu.h"

@@ -104,6 +104,9 @@ priv fn run(live: bool, control: bool, mode: i32) -> u8 needs { Mac, std.sys.Std
     stream(w,h,vw,vh,scale)?
     let pixels: Vec<u8> = Vec.filled(8388608, 0)
     let frame = cbor.Encoder.new()
+    let pointer: Vec<u8> = Vec.filled(65540,0)
+    let shape: u64 = 0
+    let check_pointer: u64 = 0
     let window: u64 = 8
     let slots: u64 = 12
     let sent: Vec<u64> = Vec.filled(slots,0)
@@ -119,6 +122,21 @@ priv fn run(live: bool, control: bool, mode: i32) -> u8 needs { Mac, std.sys.Std
     while live || id <= 600 {
         let now = Mac.now()
         if now - progress > 20000000 { return 5 }
+        if control && now >= check_pointer {
+            check_pointer = now + 50000
+            let length = Mac.cursor(mut pointer).to_u64()
+            if length >= 8 && length <= pointer.len() && length == 4 + 4 * pointer[0].to_u64() * pointer[1].to_u64() {
+                shape = shape % 4294967295 + 1
+                let cursor = cbor.Encoder.new()
+                cursor.array(2)
+                cursor.u64(3)
+                cursor.array(6)
+                cursor.u64(shape)
+                for j in 0..4 { cursor.u64(pointer[j].to_u64()) }
+                cursor.u64(length - 4)
+                send(cursor.view_of(),pointer[4..length])?
+            }
+        }
         if text && now >= check_clip {
             poll_clip(mut clip)?
             check_clip = now + 100000

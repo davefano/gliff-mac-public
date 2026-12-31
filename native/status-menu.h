@@ -26,6 +26,7 @@
     NSMenu *m=[[NSMenu alloc] initWithTitle:@"Gliff Mac"]; self.root=m; m.autoenablesItems=NO; m.delegate=self;
     self.summary=[self row:m title:@"Gliff Mac" icon:nil action:NULL]; self.summary.enabled=NO;
     self.stop=[self row:m title:@"Stop Sharing" icon:@"stop.circle.fill" action:@selector(halt:)];
+    self.endAudioItem=[self row:m title:@"Stop Audio" icon:@"speaker.slash" action:@selector(endAudio:)];
     self.next=[self section:@"Allow Next Viewer" icon:@"person.badge.plus"];
     self.nextRow=m.itemArray.lastObject;
     [self.next addItem:[NSMenuItem sectionHeaderWithTitle:@"One connection · 60 seconds"]];

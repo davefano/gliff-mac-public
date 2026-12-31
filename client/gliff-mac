@@ -15,14 +15,19 @@ def endpoint(host):
     return ROOT/host
 
 
-def relay(proc):
+def relay(proc,audio=False):
+    heard=False
     with selectors.DefaultSelector() as sel:
         sel.register(0,selectors.EVENT_READ,proc.stdin.fileno())
         sel.register(proc.stdout.fileno(),selectors.EVENT_READ,1)
         while True:
             for event,_ in sel.select():
                 data=os.read(event.fd,65536)
-                if not data: return
+                if not data:
+                    if audio and not heard: sys.exit('No audio. Start a paired control session and approve audio on the Mac.')
+                    return
+                if audio and event.fd==0: return
+                if audio: heard=True
                 while data: data=data[os.write(event.data,data):]
 
 
@@ -62,7 +67,7 @@ def exchange(host,mode):
             if result!=(b'paired\n' if mode=='pair' else b'trust-ok\n'): sys.exit('Not approved or request expired.')
             print('Paired.' if mode=='pair' else 'Trust verified. No display requested.')
         else:
-            signal.alarm(0); relay(proc)
+            signal.alarm(0); relay(proc,mode=='device-audio')
     finally:
         signal.alarm(0); proc.stdin.close(); proc.stdout.close()
         if proc.poll() is None: proc.terminate()
@@ -338,6 +343,7 @@ def main(args):
         if mode in ('device-text','device-control','device-rich','device-files') and (args[-4:]==tail or args[-6:]==tail+['--output','auto']):
             return exchange(host,mode)
         os.execv('/usr/bin/ssh',['ssh',*args])
+    if len(args)==2 and args[0]=='audio-stream': return exchange(args[1],'device-audio')
     if len(args)>=2 and args[0] in ('setup','update','doctor') and args[1] not in ('--clipboard','--no-clipboard','--rich-clipboard','--files'):
         return manage(args)
     if len(args)>=2 and args[0]=='launcher' and args[1] not in ('--clipboard','--no-clipboard','--rich-clipboard','--files'):
