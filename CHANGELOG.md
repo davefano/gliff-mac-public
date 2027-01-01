@@ -1,8 +1,8 @@
-# Gliff Mac 0.9.1-dev.1 · Frictionless
+# Gliff Mac 0.9.1-rc.1 · Frictionless
 
 - Optional Linux-initiated pairing with matching six-digit prompts, local approval, a fresh signed trust check and automatic individual shortcuts.
 - Linux GTK manager for local discovery, alias search and verified launch. Manual invitations and existing shortcuts remain supported.
-- Mac permission checklist, optional login and a copyable, checksum-verified Linux installer. Update the app, SSH helper and Linux tools together. Development build; not a signed distribution.
+- Mac permission checklist, optional login and a copyable, checksum-verified Linux installer. Update the app, SSH helper and Linux tools together. Release candidate; not a signed distribution.
 
 # Gliff Mac 0.9.0-rc.1 · Seamless
 

@@ -13,7 +13,7 @@ Gliff viewer ── SSH over Tailscale ── SSH helper ── menu bar app
              ← system audio         optional companion
 ```
 
-**Experimental · v0.9.1-dev.1 · development source.** Build the app on your Mac. This release does not include a notarized installer. It supports one viewer at a time and an already logged-in Mac, not FileVault preboot access. It is not an RDP or VNC server.
+**Experimental · v0.9.1-rc.1 · source prerelease.** Build the app on your Mac. This release does not include a notarized installer. It supports one viewer at a time and an already logged-in Mac, not FileVault preboot access. It is not an RDP or VNC server.
 
 ## Agent setup
 

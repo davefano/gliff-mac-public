@@ -3,7 +3,7 @@ import json, signal, subprocess as sp, sys
 signal.alarm(25)
 exe=sys.argv[1] if len(sys.argv)>1 else '.build/Gliff Mac.app/Contents/MacOS/GliffMac'
 version=sp.check_output([exe,'--version'],text=True).strip()
-assert version=='0.9.1-dev.1'
+assert version=='0.9.1-rc.1'
 assert sp.run([exe,'doctor','--bad']).returncode==64
 p=sp.Popen([exe,'mcp'],stdin=sp.PIPE,stdout=sp.PIPE,text=True)
 def request(i,method,params):
