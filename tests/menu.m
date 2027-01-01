@@ -5,6 +5,7 @@
 @property BOOL fixtureVirtual;
 @end
 @implementation SetupFixture
+- (NSImage *)meltWordmark { return [[NSImage alloc] initWithContentsOfFile:@"assets/melt.png"]; }
 - (NSString *)bridgePath { return self.destination; }
 - (NSString *)bridgeSource { return @".build/Gliff Mac.app/Contents/Resources/gliff-mac"; }
 - (BOOL)virtualRequested { return self.fixtureVirtual; }
@@ -63,10 +64,9 @@ int main(int argc,char **argv) { @autoreleasepool {
     h.verifying=YES; [h toggleVirtualDisplay:nil]; assert(h.virtualRequested); h.verifying=NO;
     [h toggleVirtualDisplay:nil]; assert(!h.virtualRequested);
     NSView *v=h.setup.contentView;
-    for (NSView *child in v.subviews) if ([child isKindOfClass:NSImageView.class] && child.frame.size.width>60) [(NSImageView *)child setImage:[[NSImage alloc] initWithContentsOfFile:@"assets/GliffMac.png"]];
-    h.hint.stringValue=@"Allow Screen Recording in System Settings. If macOS asks, quit and reopen Gliff Mac."; h.bridgeButton.title=@"Install";
-    h.setup.appearance=[NSAppearance appearanceNamed:NSAppearanceNameAqua];
-    v.wantsLayer=YES; v.layer.backgroundColor=NSColor.windowBackgroundColor.CGColor;
+    assert(h.meltWordmark && [h.setup.appearance.name isEqual:NSAppearanceNameDarkAqua]);
+    [h renderSetupScreen:NO input:NO login:SMAppServiceStatusNotRegistered];
+    v.wantsLayer=YES; v.layer.backgroundColor=h.setup.backgroundColor.CGColor;
     [v layoutSubtreeIfNeeded]; [v displayIfNeeded];
     NSBitmapImageRep *rep=[v bitmapImageRepForCachingDisplayInRect:v.bounds]; [v cacheDisplayInRect:v.bounds toBitmapImageRep:rep];
     assert([[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:@".build/setup.png" atomically:YES]);

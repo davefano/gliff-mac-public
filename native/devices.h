@@ -88,7 +88,9 @@
     if (incoming) {
         alert.informativeText=@"Only trust a request you started. Match this code on Linux. This grants future screen, keyboard, mouse and optional text clipboard access.";
         NSTextField *code=[NSTextField labelWithString:proof[@"code"]];
-        code.font=[NSFont monospacedDigitSystemFontOfSize:32 weight:NSFontWeightSemibold];
+        alert.window.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        code.textColor=[NSColor colorWithSRGBRed:1 green:0.37 blue:0.42 alpha:1];
+        code.font=[NSFont monospacedDigitSystemFontOfSize:36 weight:NSFontWeightBold];
         code.alignment=NSTextAlignmentCenter; code.frame=NSMakeRect(0,0,280,46); alert.accessoryView=code;
     }
     [alert addButtonWithTitle:@"Cancel"]; [alert addButtonWithTitle:@"Trust Device"];

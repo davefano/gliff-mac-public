@@ -197,19 +197,36 @@ def run(argv, cancel, on_code, timeout):
                     pass
 
 
+WORDMARK = b'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="48 22 458 86" width="1374" height="258" role="img" aria-label="Gliff Mac">
+
+<g transform="translate(50 11)">
+  <path transform="translate(-18 0)" fill="#ed243d" fill-rule="evenodd" d="M82 34H63Q62 29 56 29H42Q36 29 36 36V53Q36 60 43 60H56Q63 60 63 53V52H49V39H82V55Q82 68 72 72C65 75 70 84 64 84C58 84 64 73 54 73H49C39 73 48 92 39 92C31 92 41 74 30 71Q18 67 18 54V35Q18 15 39 15H61Q81 15 82 34Z"/>
+  <path transform="translate(70 0)" fill="#ed243d" fill-rule="evenodd" d="M0 15H18V59H47V73H0Z"/>
+  <path transform="translate(120 0)" fill="#ed243d" fill-rule="evenodd" d="M0 15H18V73H0Z"/>
+  <path transform="translate(142 0)" fill="#ed243d" fill-rule="evenodd" d="M0 15H48V30H18V38H43V52H18V73H0Z"/>
+  <path transform="translate(193 0)" fill="#ed243d" fill-rule="evenodd" d="M0 15H48V30H18V38H43V52H18V70Q18 73 15 73C8 73 15 85 9 85C3 85 10 73 3 73H0Z"/>
+  <path transform="translate(259 0)" fill="#f5efe6" fill-rule="evenodd" d="M0 73V15H21L33 40L45 15H65V73H48V42L38 62H28L17 42V73Z"/>
+  <path transform="translate(328 0)" fill="#f5efe6" fill-rule="evenodd" d="M0 73L17 15H44L61 73H42L40 63H21L18 73ZM25 50H36L30.5 29Z"/>
+  <path transform="translate(391 0)" fill="#f5efe6" fill-rule="evenodd" d="M62 38H44V36Q44 29 37 29H25Q18 29 18 36V52Q18 59 25 59H37Q44 59 44 52V50H62V54Q62 73 42 73H20Q0 73 0 54V34Q0 15 20 15H42Q62 15 62 34Z"/>
+</g></svg>
+'''
+
 CSS = b'''
 window { background: #0e0e0e; }
-label { color: #f8f6f6; }
-#brand { color: #ed243d; font-size: 14px; font-weight: bold; letter-spacing: 2px; }
-#title { font-size: 24px; font-weight: bold; }
-#note, #source { color: #c2babb; font-size: 13px; }
-#code { font: bold 32px monospace; letter-spacing: 4px; }
-entry, button, list { background: #1b191a; color: #fff; border: 1px solid #373335; border-radius: 9px; box-shadow: none; text-shadow: none; }
-button, entry { padding: 6px 12px; }
-row { padding: 10px; border-radius: 8px; }
-button:hover, row:hover { background: #34282b; }
-#primary { background: #ed243d; color: white; font-weight: bold; border-color: #ed243d; }
-#primary:hover { background: #ce1830; }
+label { color: #f5efe6; }
+#title { font-size: 24px; font-weight: bold; margin-top: 12px; }
+#note, #source { color: #c6bebd; font-size: 13px; }
+#code { font: bold 42px monospace; letter-spacing: 4px; color: #ff5969; padding: 15px 0; border-top: 1px solid #47252a; border-bottom: 1px solid #47252a; }
+entry, button, list { background: #191819; color: #f5efe6; border: 1px solid #393536; border-radius: 8px; box-shadow: none; text-shadow: none; }
+button, entry { padding: 7px 13px; }
+entry:focus, button:focus, row:focus { outline: 2px solid #ff5969; outline-offset: -2px; }
+entry { caret-color: #ff5969; }
+selection { background: #aa142c; color: white; }
+row { padding: 13px; border-radius: 7px; }
+row image { color: #ff465c; }
+button:hover, row:hover { background: #342024; }
+#primary { background: #cb112c; color: white; font-weight: bold; border-color: #ed243d; }
+#primary:hover { background: #df1634; }
 '''
 
 
@@ -217,7 +234,7 @@ def gui():
     try:
         import gi
         gi.require_version('Gtk', '3.0')
-        from gi.repository import Gtk, GLib, Gdk, Pango
+        from gi.repository import Gtk, GLib, Gdk, Pango, GdkPixbuf
     except (ImportError, ValueError):
         raise SystemExit('Gliff Mac needs Python GObject and GTK 3 (Arch: python-gobject gtk3).')
     provider = Gtk.CssProvider()
@@ -227,10 +244,19 @@ def gui():
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=22)
     box.set_halign(Gtk.Align.CENTER)
     box.set_valign(Gtk.Align.CENTER)
-    box.set_size_request(370, -1)
+    box.set_size_request(400, -1)
     win.add(box)
     brand = Gtk.Box()
-    brand.add(Gtk.Label(label='GLIFF  /  MAC', name='brand'))
+    try:
+        loader = GdkPixbuf.PixbufLoader.new_with_type('svg')
+        loader.set_size(242, 46)
+        loader.write(WORDMARK)
+        loader.close()
+        logo = Gtk.Image.new_from_pixbuf(loader.get_pixbuf())
+        logo.get_accessible().set_name('Gliff Mac')
+    except GLib.Error:
+        logo = Gtk.Label(label='Gliff Mac', name='title')
+    brand.add(logo)
     refresh = Gtk.Button(label='Refresh')
     brand.pack_end(refresh, False, False, 0)
     box.add(brand)
@@ -285,13 +311,14 @@ def gui():
             row = Gtk.ListBoxRow()
             row.host = name
             row.set_tooltip_text(name)
-            line = Gtk.Box(spacing=8)
+            line = Gtk.Box(spacing=12)
+            line.add(Gtk.Image.new_from_icon_name('computer-symbolic', Gtk.IconSize.BUTTON))
             line.pack_start(Gtk.Label(label=name, xalign=0, ellipsize=Pango.EllipsizeMode.END), True, True, 0)
             line.add(Gtk.Label(label=found[name], name='source'))
             row.add(line)
             listing.add(row)
         listing.show_all()
-        show('Select a Mac to check readiness. SSH aliases may include other computers.' if found else
+        show('Choose a Mac to check its connection. SSH aliases can also point to other devices.' if found else
              'No Macs found. Enter a known SSH alias to check it.')
         scroll.set_visible(bool(found))
 
@@ -328,7 +355,7 @@ def gui():
 
         def display(digits):
             if token is job:
-                show('Compare both codes. Accept on the Mac only if they match. Otherwise cancel.', digits=digits)
+                show('Match all six digits on your Mac before choosing Trust Device. If they differ, cancel.', digits=digits)
 
         def work():
             try:

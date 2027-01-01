@@ -52,12 +52,17 @@
     if (!self.setup) return;
     [self renderSetupScreen:CGPreflightScreenCaptureAccess() input:AXIsProcessTrusted() login:SMAppService.mainAppService.status];
 }
+- (NSColor *)meltRed { return [NSColor colorWithSRGBRed:1 green:0.23 blue:0.31 alpha:1]; }
+- (NSImage *)meltWordmark {
+    NSString *path=[NSBundle.mainBundle pathForResource:@"melt" ofType:@"png"];
+    return path ? [[NSImage alloc] initWithContentsOfFile:path] : nil;
+}
 - (NSButton *)setupRow:(CGFloat)y symbol:(NSString *)symbol title:(NSString *)title detail:(NSString *)detail action:(SEL)action {
     NSView *view=self.setup.contentView;
     NSImageView *glyph=[NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil]];
-    glyph.frame=NSMakeRect(28,y+10,26,26); glyph.contentTintColor=NSColor.controlAccentColor; glyph.imageScaling=NSImageScaleProportionallyUpOrDown; [view addSubview:glyph];
+    glyph.frame=NSMakeRect(28,y+10,26,26); glyph.contentTintColor=self.meltRed; glyph.imageScaling=NSImageScaleProportionallyUpOrDown; [view addSubview:glyph];
     NSTextField *label=[NSTextField labelWithString:title]; label.font=[NSFont systemFontOfSize:14 weight:NSFontWeightSemibold]; label.frame=NSMakeRect(68,y+24,370,20); [view addSubview:label];
-    NSTextField *sub=[NSTextField labelWithString:detail]; sub.textColor=NSColor.secondaryLabelColor; sub.font=[NSFont systemFontOfSize:12]; sub.frame=NSMakeRect(68,y+4,380,18); [view addSubview:sub];
+    NSTextField *sub=[NSTextField labelWithString:detail]; sub.textColor=[NSColor colorWithWhite:0.76 alpha:1]; sub.font=[NSFont systemFontOfSize:12]; sub.frame=NSMakeRect(68,y+4,380,18); [view addSubview:sub];
     NSButton *button=[NSButton buttonWithTitle:@"Allow…" target:self action:action]; button.frame=NSMakeRect(452,y+6,116,32); [view addSubview:button];
     return button;
 }
@@ -73,9 +78,14 @@
     self.setup=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,592,606) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
     self.setup.releasedWhenClosed=NO; self.setup.title=@"Gliff Mac"; self.setup.titleVisibility=NSWindowTitleHidden; self.setup.titlebarAppearsTransparent=YES;
     NSView *view=self.setup.contentView;
-    NSImageView *logo=[NSImageView imageViewWithImage:NSApp.applicationIconImage]; logo.frame=NSMakeRect(18,520,82,82); [view addSubview:logo];
-    NSTextField *title=[NSTextField labelWithString:@"Set up Gliff Mac"]; title.font=[NSFont systemFontOfSize:26 weight:NSFontWeightBold]; title.frame=NSMakeRect(110,559,430,34); [view addSubview:title];
-    NSTextField *subtitle=[NSTextField labelWithString:@"Gliff won’t change your Mac’s settings automatically."]; subtitle.textColor=NSColor.secondaryLabelColor; subtitle.frame=NSMakeRect(110,536,460,21); [view addSubview:subtitle];
+    self.setup.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    self.setup.backgroundColor=[NSColor colorWithSRGBRed:0.055 green:0.055 blue:0.055 alpha:1];
+    NSImageView *logo=[NSImageView imageViewWithImage:self.meltWordmark ?: NSApp.applicationIconImage];
+    logo.frame=NSMakeRect(27,535,284,55); logo.imageScaling=NSImageScaleProportionallyUpOrDown;
+    [logo setAccessibilityLabel:@"Gliff Mac"]; [view addSubview:logo];
+    NSTextField *title=[NSTextField labelWithString:@"Host setup"];
+    title.font=[NSFont systemFontOfSize:16 weight:NSFontWeightSemibold]; title.alignment=NSTextAlignmentRight;
+    title.frame=NSMakeRect(350,552,214,24); [view addSubview:title];
     for (NSNumber *y in @[@520,@460,@400,@340,@280,@174,@80]) {
         NSBox *line=[NSBox new]; line.boxType=NSBoxSeparator; line.frame=NSMakeRect(28,y.doubleValue,536,1); [view addSubview:line];
     }
@@ -85,18 +95,18 @@
     self.bridgeButton.toolTip=self.bridgePath; self.bridgeButton.title=@"Install";
     NSButton *startup=[self setupRow:288 symbol:@"power" title:@"4. Open at Login · Optional" detail:@"Start Gliff Mac in the menu bar when you sign in." action:@selector(toggleLogin:)];
     startup.tag=901; startup.title=@"Turn On";
-    NSTextField *network=[NSTextField labelWithString:@"5. Tailscale & SSH · Check manually"];
+    NSTextField *network=[NSTextField labelWithString:@"5. Tailscale & SSH"];
     network.font=[NSFont systemFontOfSize:14 weight:NSFontWeightSemibold]; network.frame=NSMakeRect(28,249,536,20); [view addSubview:network];
-    NSTextField *steps=[NSTextField wrappingLabelWithString:@"Connect both devices to the same tailnet. On this Mac, check System Settings → General → Sharing → Remote Login for this account only. From the viewer, verify the host key and test direct SSH with a key to this Mac’s Tailscale IPv4 address."];
-    steps.frame=NSMakeRect(28,179,536,66); [view addSubview:steps];
+    NSTextField *steps=[NSTextField wrappingLabelWithString:@"Join the same tailnet. In System Settings → General → Sharing, enable Remote Login for this account only. On Linux, verify the host key and test SSH with a key to this Mac’s Tailscale IPv4 address."];
+    steps.textColor=[NSColor colorWithWhite:0.8 alpha:1]; steps.frame=NSMakeRect(28,179,536,66); [view addSubview:steps];
     NSButton *remote=[NSButton checkboxWithTitle:@"Enable Remote Access" target:self action:@selector(changeSetupRemoteAccess:)];
     remote.tag=902; remote.frame=NSMakeRect(26,142,310,22); [view addSubview:remote];
     NSButton *copy=[NSButton buttonWithTitle:@"Copy Linux Installer" target:self action:@selector(copyLinuxInstaller:)];
     copy.frame=NSMakeRect(376,138,192,32); copy.tag=903; [view addSubview:copy];
-    NSTextField *info=[NSTextField wrappingLabelWithString:@"Optional. Accept signed pairing requests over SSH. Approve on this Mac only if the codes match on both devices. Turn off to stop new requests; existing trusted devices keep their access."];
-    info.frame=NSMakeRect(46,84,518,54); [view addSubview:info];
-    self.hint=[NSTextField wrappingLabelWithString:@""]; self.hint.frame=NSMakeRect(28,10,418,58); self.hint.textColor=NSColor.secondaryLabelColor; [view addSubview:self.hint];
-    NSButton *done=[NSButton buttonWithTitle:@"Done" target:self.setup action:@selector(performClose:)]; done.frame=NSMakeRect(464,24,100,32); done.keyEquivalent=@"\r"; [view addSubview:done];
+    NSTextField *info=[NSTextField wrappingLabelWithString:@"Allow signed pairing requests over SSH. Only approve matching codes. Turning this off stops new requests, not existing trusted devices."];
+    info.textColor=[NSColor colorWithWhite:0.8 alpha:1]; info.frame=NSMakeRect(46,84,518,54); [view addSubview:info];
+    self.hint=[NSTextField wrappingLabelWithString:@""]; self.hint.frame=NSMakeRect(28,10,418,58); self.hint.textColor=[NSColor colorWithWhite:0.76 alpha:1]; [view addSubview:self.hint];
+    NSButton *done=[NSButton buttonWithTitle:@"Done" target:self.setup action:@selector(performClose:)]; done.frame=NSMakeRect(464,24,100,32); done.bezelColor=[NSColor colorWithSRGBRed:0.8 green:0.065 blue:0.16 alpha:1]; done.keyEquivalent=@"\r"; [view addSubview:done];
     [self.setup center];
 }
 - (void)showSetup:(id)sender {

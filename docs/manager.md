@@ -26,6 +26,8 @@ copy binaries. It adds only `applications/gliff-manager.desktop` and
 not replaced. Remove just those manager files and the manager executable to
 uninstall. Individual Mac shortcuts and device keys stay in place.
 
+<p align="center"><img src="../assets/manager.png" width="45%" alt="Gliff Mac connection manager with sample devices"> <img src="../assets/pairing.png" width="45%" alt="Gliff Mac matching-code screen with an example code"></p>
+
 ## Connect
 
 1. Select a Mac or enter a simple SSH alias or hostname. **Refresh** reads

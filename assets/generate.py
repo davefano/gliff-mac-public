@@ -32,3 +32,13 @@ with TemporaryDirectory() as tmp:
     check = Path(tmp)/'check.iconset'
     run(['iconutil','-c','iconset',assets/'GliffMac.icns','-o',check], check=True)
     assert all(Image.open(check/f.name).size == Image.open(f).size for f in folder.glob('*.png'))
+
+# Render the compact transparent lockup on Mac and embed it in the standalone GTK client.
+svg=(assets/'wordmark.svg').read_text().replace('<rect width="100%" height="100%" fill="#0e0e0e"/>','')
+svg=svg.replace('0 0 555 126','48 22 458 86').replace('width="1665"','width="1374"').replace('height="378"','height="258"')
+(assets/'melt.png').write_bytes(svg_to_bytes(svg_string=svg))
+manager=assets.parent/'client/gliff-manager'
+text=manager.read_text()
+marker="WORDMARK = b" + "'"*3
+start=text.index(marker)+len(marker)
+manager.write_text(text[:start]+svg+text[text.index("'"*3,start):])
