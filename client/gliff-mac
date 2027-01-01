@@ -139,6 +139,9 @@ def reconnect_attempt():
 
 def relay(proc,audio=False,probe=None):
     heard=False
+    if audio:
+        import select
+        os.set_blocking(1,False)
     with selectors.DefaultSelector() as sel:
         sel.register(0,selectors.EVENT_READ,proc.stdin.fileno())
         sel.register(proc.stdout.fileno(),selectors.EVENT_READ,1)
@@ -147,12 +150,20 @@ def relay(proc,audio=False,probe=None):
                 data=os.read(event.fd,65536)
                 if not data:
                     if probe and event.fd!=0: probe.remote_eof(proc)
-                    if audio and not heard: sys.exit('No audio. Start a paired control session and approve audio on the Mac.')
+                    if audio and event.fd!=0:
+                        if not heard: sys.exit('No audio. Start the viewer with --with-audio and approve it on the Mac.')
+                        try: code=proc.wait(timeout=2)
+                        except sp.TimeoutExpired: sys.exit('Audio transport timed out.')
+                        if code!=0: sys.exit('Audio transport failed.')
                     return
                 if audio and event.fd==0: return
                 if audio: heard=True
                 original=data
-                while data: data=data[os.write(event.data,data):]
+                while data:
+                    try: data=data[os.write(event.data,data):]
+                    except BlockingIOError:
+                        if not audio: raise
+                        if not select.select([], [1], [], 2)[1]: sys.exit('Audio player stalled.')
                 if probe: probe.feed(event.fd!=0,original)
 
 
@@ -465,14 +476,14 @@ def main(args):
         host=os.environ.get('GLIFF_MAC_ALIAS','')
         mode=os.environ.get('GLIFF_MAC_MODE','')
         tail=['--',host,'gliff-'+mode,'--stdio']
-        if mode in ('device-text','device-control','device-rich','device-files') and (args[-4:]==tail or args[-6:]==tail+['--output','auto']):
+        if mode in ('device-text','device-control','device-rich','device-files','device-sound') and (args[-4:]==tail or args[-6:]==tail+['--output','auto']):
             with reconnect_attempt() as probe:
                 return exchange(host,mode,probe)
         os.execv('/usr/bin/ssh',['ssh',*args])
     if len(args)==2 and args[0]=='audio-stream': return exchange(args[1],'device-audio')
-    if len(args)>=2 and args[0] in ('setup','update','doctor') and args[1] not in ('--clipboard','--no-clipboard','--rich-clipboard','--files'):
+    if len(args)>=2 and args[0] in ('setup','update','doctor') and args[1] not in ('--clipboard','--no-clipboard','--rich-clipboard','--files','--with-audio'):
         return manage(args)
-    if len(args)>=2 and args[0]=='launcher' and args[1] not in ('--clipboard','--no-clipboard','--rich-clipboard','--files'):
+    if len(args)>=2 and args[0]=='launcher' and args[1] not in ('--clipboard','--no-clipboard','--rich-clipboard','--files','--with-audio'):
         if len(args)!=2: sys.exit('gliff-mac launcher HOST')
         try: return launcher(args[1])
         except (OSError,ValueError) as exc: sys.exit(str(exc))
@@ -486,12 +497,12 @@ def main(args):
         return exchange(args[1],'device-check')
     reconnect='--reconnect' in args[1:]
     if reconnect: args=[args[0],*[x for x in args[1:] if x!='--reconnect']]
-    if len(args) not in (1,2) or (len(args)==2 and args[1] not in ('--clipboard','--no-clipboard','--rich-clipboard','--files')):
-        sys.exit('gliff-mac setup HOST [--dmg FILE] | update HOST --dmg FILE | doctor HOST [--json] | pair HOST | launcher HOST | check HOST | HOST [--clipboard | --rich-clipboard | --files] [--reconnect]')
+    if len(args) not in (1,2) or (len(args)==2 and args[1] not in ('--clipboard','--no-clipboard','--rich-clipboard','--files','--with-audio')):
+        sys.exit('gliff-mac setup HOST [--dmg FILE] | update HOST --dmg FILE | doctor HOST [--json] | pair HOST | launcher HOST | check HOST | HOST [--clipboard | --rich-clipboard | --files | --with-audio] [--reconnect]')
     host=args[0]; folder=endpoint(host)
     if not (folder/'device').is_file(): sys.exit('Run gliff-mac pair HOST first.')
-    mode={'--clipboard':'device-text','--rich-clipboard':'device-rich','--files':'device-files'}.get(args[1] if len(args)>1 else '', 'device-control')
-    text=mode!='device-control'
+    mode={'--clipboard':'device-text','--rich-clipboard':'device-rich','--files':'device-files','--with-audio':'device-sound'}.get(args[1] if len(args)>1 else '', 'device-control')
+    text=mode in ('device-text','device-rich','device-files')
     link=folder/'ssh'; source=pathlib.Path(__file__).resolve()
     if not os.path.lexists(link): link.symlink_to(source)
     if not link.is_symlink() or link.resolve()!=source: sys.exit('Unexpected Gliff adapter path.')

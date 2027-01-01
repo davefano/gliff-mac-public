@@ -53,7 +53,7 @@ int32_t gliffmac_worker(void) {
 @property(copy) NSString *activeDevice, *shareLabel;
 @property(strong) NSMenuItem *invite, *devicesRow, *devicePause, *endAudioItem;
 @property(strong) NSMenu *devices;
-@property BOOL sharing, interactive, textSharing, verifying;
+@property BOOL audioApproved, sharing, interactive, textSharing, fileSharing, verifying;
 @property NSUInteger generation;
 @property(copy) NSString *lastExit, *lastDecision;
 @end
@@ -105,7 +105,8 @@ int32_t gliffmac_worker(void) {
     if (self.activeDevice) self.summary.title=[self.activeDevice stringByAppendingString:self.shareLabel ?: @" · Control"];
     if (self.pairing) { self.summary.title=@"Pairing · Run gliff-mac pair HOST"; self.item.button.title=@" Pairing"; }
     [self syncDevices];
-    self.endAudioItem.hidden=self.audioWorker==nil;
+    self.endAudioItem.hidden=!self.audioApproved && self.audioWorker==nil;
+    self.endAudioItem.title=self.audioWorker?@"Stop Audio":@"Cancel Audio Permission";
     self.nextRow.hidden=self.worker || self.armed || self.pairing;
     self.stop.hidden=!self.worker && !self.armed;
     if (self.audioWorker) self.summary.title=[self.summary.title stringByAppendingString:@" + audio"];
@@ -157,10 +158,10 @@ int32_t gliffmac_worker(void) {
         close(fd); return;
     }
     if ([mode isEqual:@"status"]) {
-        dprintf(fd,"accessibility=%s screen=%s armed=%d session=%s mode=%s decision=%s last_live_exit=%s viewer=%s login=%ld text=%d version=%s pairing=%d devices_paused=%d virtual_requested=%d audio=%d %s\n",AXIsProcessTrusted()?"granted":"not-granted",CGPreflightScreenCaptureAccess()?"granted":"not-granted",self.armed,self.sharing?(self.interactive?"control":"live"):self.worker?"pattern":"idle",self.armed?(self.interactive?"control":"view"):"none",(self.lastDecision ?: @"none").UTF8String,(self.lastExit ?: @"none").UTF8String,self.activeDevice.UTF8String?:"none",(long)SMAppService.mainAppService.status,self.textSharing,[[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] UTF8String],self.pairing,self.devicesPaused,self.virtualRequested,self.audioWorker!=nil,(self.stats ?: @"stats=none").UTF8String); close(fd); return;
+        dprintf(fd,"accessibility=%s screen=%s armed=%d session=%s mode=%s decision=%s last_live_exit=%s viewer=%s login=%ld text=%d files=%d version=%s pairing=%d devices_paused=%d virtual_requested=%d audio=%d %s\n",AXIsProcessTrusted()?"granted":"not-granted",CGPreflightScreenCaptureAccess()?"granted":"not-granted",self.armed,self.sharing?(self.interactive?"control":"live"):self.worker?"pattern":"idle",self.armed?(self.interactive?"control":"view"):"none",(self.lastDecision ?: @"none").UTF8String,(self.lastExit ?: @"none").UTF8String,self.activeDevice.UTF8String?:"none",(long)SMAppService.mainAppService.status,self.textSharing,self.fileSharing,[[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] UTF8String],self.pairing,self.devicesPaused,self.virtualRequested,self.audioWorker!=nil,(self.stats ?: @"stats=none").UTF8String); close(fd); return;
     }
     if ([mode isEqual:@"pair"] || [mode hasPrefix:@"device-"]) { [self handleDevice:fd mode:mode]; return; }
-    if (self.pairing) { close(fd); return; }
+    if (self.pairing || self.verifying) { close(fd); return; }
     [self startClient:fd mode:mode device:nil];
 }
 - (void)startClient:(int)fd mode:(NSString *)mode device:(NSString *)name {
@@ -210,14 +211,15 @@ int32_t gliffmac_worker(void) {
             if (self.worker != ended) return;
             if (live) self.lastExit = [NSString stringWithFormat:@"%@-%d",ended.terminationReason==NSTaskTerminationReasonExit?@"exit":@"signal",ended.terminationStatus];
             [self stopAudio];
-            self.stats=nil; self.worker = nil; self.activeDevice=nil; self.sharing = NO; self.textSharing=NO;
+            self.stats=nil; self.worker = nil; self.activeDevice=nil; self.sharing = NO; self.textSharing=NO; self.fileSharing=NO;
             self.note = ended.terminationStatus == 8 ? @"Virtual display unavailable — check Video settings" : ended.terminationStatus == 4 ? @"Capture blocked — check permission and reopen" : ended.terminationStatus == 3 ? @"Video unavailable — check display" : nil;
             [self refresh];
         });
     };
     NSError *err = nil;
     if ([task launchAndReturnError:&err]) {
-        self.worker = task; self.sharing = live; self.activeDevice=name; self.shareLabel=files?@" · Control + files":rich?@" · Control + rich clipboard":text?@" · Control + text":nil; self.textSharing=text; self.interactive=control; self.note = nil;
+        self.audioApproved=trusted && [mode isEqual:@"device-sound"];
+        self.worker = task; self.sharing = live; self.activeDevice=name; self.shareLabel=files?@" · Control + files":rich?@" · Control + rich clipboard":text?@" · Control + text":nil; self.textSharing=text; self.fileSharing=files; self.interactive=control; self.note = nil;
         __weak NSTask *weakTask = task;
         // Drain stderr off the UI thread. Only numeric samples enter the menu;
         // no framework diagnostics, screen contents or input go to status.
@@ -253,7 +255,7 @@ int32_t gliffmac_worker(void) {
     [input closeFile]; [output closeFile]; [self refresh];
 }
 - (void)listen:(NSString *)mode {
-    NSString *path = [self.dir stringByAppendingPathComponent:mode];
+    NSString *path = [self.dir stringByAppendingPathComponent:socketName(mode)];
     struct sockaddr_un sa = {0}; sa.sun_family = AF_UNIX; sa.sun_len = sizeof(sa);
     if (strlcpy(sa.sun_path,path.fileSystemRepresentation,sizeof(sa.sun_path)) >= sizeof(sa.sun_path)) exit(78);
     struct stat st;
@@ -282,7 +284,7 @@ int32_t gliffmac_worker(void) {
     int lock = open([self.dir stringByAppendingPathComponent:@"lock"].fileSystemRepresentation,O_CREAT|O_RDWR|O_CLOEXEC|O_NOFOLLOW,0600);
     if (lock<0 || flock(lock,LOCK_EX|LOCK_NB)) exit(75);
     self.sources = [NSMutableArray array];
-    for (NSString *name in @[@"status",@"client",@"pattern",@"screen",@"control",@"pair",@"device-control",@"device-text",@"device-rich",@"device-files",@"device-audio",@"device-check"]) [self listen:name];
+    for (NSString *name in @[@"status",@"client",@"pattern",@"screen",@"control",@"pair",@"device-control",@"device-text",@"device-rich",@"device-files",@"device-audio",@"device-sound",@"device-check"]) [self listen:name];
     self.item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     [self buildMenu];
     NSString *once=[self.dir stringByAppendingPathComponent:@"enable-login-once"];

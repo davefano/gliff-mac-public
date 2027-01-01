@@ -83,27 +83,45 @@
     [NSApp activate]; return [alert runModal]==NSAlertSecondButtonReturn;
 }
 // New capabilities are never implied by an existing control or text grant.
-- (BOOL)allowExtra:(NSString *)mode device:(NSString *)name {
+- (BOOL)requestConnected:(int)fd {
+    // EV_EOF sees peer shutdown even behind a buffered viewer hello.
+    int queue=kqueue(); if (queue<0) return NO;
+    struct kevent change,event; struct timespec now={0,0};
+    EV_SET(&change,fd,EVFILT_READ,EV_ADD,0,0,NULL);
+    int count=kevent(queue,&change,1,&event,1,&now); close(queue);
+    return count==0 || (count==1 && !(event.flags & (EV_ERROR|EV_EOF)));
+}
+- (BOOL)allowExtra:(NSString *)mode device:(NSString *)name fd:(int)fd {
     NSString *detail=@{@"device-rich":@"Share copied text, formatting and images in both directions.",
                        @"device-files":@"Share copied files in both directions. A copied file can be downloaded immediately.",
-                       @"device-audio":@"Send system audio to this device. No microphone."}[mode];
+                       @"device-sound":@"Allow this viewer to start one system audio stream during this session, including calls and notifications. No microphone."}[mode];
     if (!detail) return NO;
     NSAlert *alert=[NSAlert new];
     alert.messageText=[NSString stringWithFormat:@"Allow %@ for this session?",name];
     alert.informativeText=detail;
     [alert addButtonWithTitle:@"Cancel"]; [alert addButtonWithTitle:@"Allow Once"];
-    [NSApp activate]; return [alert runModal]==NSAlertSecondButtonReturn;
+    NSTimeInterval until=NSProcessInfo.processInfo.systemUptime+45;
+    NSUInteger generation=self.generation;
+    NSTimer *timer=[NSTimer timerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *t){
+        if (NSApp.modalWindow==alert.window && (self.worker || self.generation!=generation ||
+            NSProcessInfo.processInfo.systemUptime>=until || ![self requestConnected:fd])) [NSApp abortModal];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:timer forMode:NSModalPanelRunLoopMode];
+    [NSApp activate]; NSInteger response=[alert runModal]; [timer invalidate];
+    return response==NSAlertSecondButtonReturn && NSProcessInfo.processInfo.systemUptime<until && [self requestConnected:fd];
 }
 - (void)stopAudio {
+    self.audioApproved=NO;
     if (self.audioWorker.running) [self.audioWorker terminate];
     self.audioWorker=nil;
 }
 - (void)endAudio:(id)sender { [self stopAudio]; [self refresh]; }
 - (BOOL)canStartAudio:(NSString *)name viewer:(NSTask *)viewer {
-    return viewer && viewer==self.worker && viewer.running && self.sharing && self.interactive &&
+    return self.audioApproved && viewer && viewer==self.worker && viewer.running && self.sharing && self.interactive &&
         !self.audioWorker && [self.activeDevice isEqual:name] && !self.devicesPaused && !self.pairing;
 }
 - (void)startAudio:(int)fd {
+    self.audioApproved=NO;
     int out=dup(fd);
     if (out<0) { close(fd); return; }
     NSTask *task=[NSTask new];
@@ -146,13 +164,13 @@
             } else if (proof && !pair && self.generation==generation && !self.devicesPaused && !self.pairing && [NSFileManager.defaultManager fileExistsAtPath:devicePath(dir,name)]) {
                 if ([mode isEqual:@"device-check"]) dprintf(fd,"trust-ok\n");
                 else if ([mode isEqual:@"device-audio"]) {
-                    if ([self canStartAudio:name viewer:viewer] && [self allowExtra:mode device:name] &&
+                    if ([self requestConnected:fd] &&
                         self.generation==generation && [self canStartAudio:name viewer:viewer] &&
                         [NSFileManager.defaultManager fileExistsAtPath:devicePath(dir,name)]) {
                         self.verifying=NO; [self startAudio:fd]; return;
                     }
                 } else if (!self.worker && !self.armed &&
-                    ([mode isEqual:@"device-control"] || [mode isEqual:@"device-text"] || [self allowExtra:mode device:name]) &&
+                    ([mode isEqual:@"device-control"] || [mode isEqual:@"device-text"] || [self allowExtra:mode device:name fd:fd]) &&
                     !self.worker && !self.armed && !self.pairing && self.generation==generation && !self.devicesPaused &&
                     [NSFileManager.defaultManager fileExistsAtPath:devicePath(dir,name)]) {
                     self.verifying=NO;

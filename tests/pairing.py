@@ -35,10 +35,11 @@ with tempfile.TemporaryDirectory() as d:
     for mode in ['device-control','device-text']:
         assert request(mode,key,TEST_CLOSED='1')==mode.encode()+b'\n'
     assert not request('device-audio',key,TEST_CLOSED='1',TEST_ALLOW_ONCE='1')
-    assert not request('device-audio',key,TEST_CLOSED='1',TEST_VIEWER='other',TEST_ALLOW_ONCE='1')
+    assert not request('device-audio',key,TEST_CLOSED='1',TEST_VIEWER='other',TEST_SOUND='1')
     assert not request('device-audio',key,TEST_CLOSED='1',TEST_VIEWER='linux')
-    assert request('device-audio',key,TEST_CLOSED='1',TEST_VIEWER='linux',TEST_ALLOW_ONCE='1')==b'audio-approved\n'
-    for mode in ['device-rich','device-files']:
+    assert request('device-audio',key,TEST_CLOSED='1',TEST_VIEWER='linux',TEST_SOUND='1')==b'audio-approved\n'
+    for mode in ['device-rich','device-files','device-sound']:
+        assert not request(mode,key,TEST_CLOSED='1',TEST_VIEWER='linux',TEST_ALLOW_ONCE='1')
         assert not request(mode,key,TEST_CLOSED='1')
         assert not request(mode,bad,TEST_CLOSED='1',TEST_ALLOW_ONCE='1')
         assert not request(mode,key,TEST_CLOSED='1',TEST_ALLOW_ONCE='1',TEST_CHANGED='1')

@@ -52,7 +52,10 @@ static NSDictionary *deviceProof(int fd, NSString *mode, NSString *dir) {
     [NSFileManager.defaultManager removeItemAtPath:tmp error:NULL];
     return valid ? @{@"name":name,@"fingerprint":fp,@"record":record} : nil;
 }
-// Control sockets also use the device- prefix; only regular signer records count.
+// Preserve existing signer records even when the device name equals a mode.
+static NSString *socketName(NSString *mode) {
+    return [mode hasPrefix:@"device-"] ? [@"socket-" stringByAppendingString:mode] : mode;
+}
 static NSArray<NSString *> *pairedNames(NSString *dir) {
     NSMutableArray *names=[NSMutableArray array];
     NSArray *files=[NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:NULL];

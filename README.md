@@ -9,10 +9,11 @@ Linux / Omarchy                      Apple Silicon Mac
 Gliff viewer ── SSH over Tailscale ── SSH helper ── menu bar app
              ← H.264 video           ScreenCaptureKit + VideoToolbox
              → keyboard and mouse    macOS input events
-             ↔ plain text            optional, off by default
+             ↔ clipboard / files    separate opt-in modes
+             ← system audio         optional companion
 ```
 
-**Experimental · v0.8.1 · source release.** Build the app on your Mac. This release does not include a notarized installer. It supports one viewer at a time and an already logged-in Mac, not FileVault preboot access, audio or file transfer. It is not an RDP or VNC server.
+**Experimental · v0.9.0-rc.1 · source candidate.** Build the app on your Mac. This release does not include a notarized installer. It supports one viewer at a time and an already logged-in Mac, not FileVault preboot access. It is not an RDP or VNC server.
 
 ## Quick start
 
@@ -60,7 +61,7 @@ Quit and reopen the installed app if macOS requests it. Choose **Open at Login**
 
 ### 3. Install the adapter on Linux
 
-With the Mac app running, copy the adapter it bundles over verified SSH. This refuses to overwrite an existing command. Alternatively, use **Pair New Device → Copy Install Command** on the Mac and replace `HOST` with your alias.
+With the Mac app running, copy the adapter it bundles over verified SSH. This refuses to overwrite an existing command. **Shortcut:** choose **Pair New Device → Copy Install & Pair** on the Mac. This starts the 90-second invitation. Paste the command in a Linux terminal, enter the SSH alias when prompted, and skip to the fingerprint comparison in step 4. Review a copied shell command before running it. If you already installed the adapter, go directly to step 4.
 
 ```bash
 # Linux (Bash)
@@ -89,7 +90,7 @@ On the Mac choose **Pair New Device → Start Pairing**. Within 90 seconds, run 
 gliff-mac pair my-mac
 ```
 
-Compare the **entire SHA256 fingerprint** on both screens. Only click **Trust Device** on the Mac if it matches and you recognize the request. Pairing grants future control, including the ability to request clipboard sharing, without another prompt.
+Compare the **entire SHA256 fingerprint** on both screens. Only click **Trust Device** on the Mac if it matches and you recognize the request. Pairing grants future control, including optional plain text, without another prompt. Rich clipboard, file transfer and system audio require separate Mac confirmation for each connection.
 
 ```sh
 gliff-mac check my-mac    # verifies the device without sharing a screen
@@ -104,6 +105,11 @@ You should see the Mac desktop and a control indicator in the Mac menu bar. Clos
 | --- | --- |
 | `gliff-mac my-mac` | Control the paired Mac. No clipboard sharing. |
 | `gliff-mac my-mac --clipboard` | Enable bidirectional UTF-8 plain text for this session, up to 256 KiB per item. |
+| `gliff-mac my-mac --rich-clipboard` | Request PNG, basic HTML formatting and plain text. Choose **Allow Once** on the Mac. |
+| `gliff-mac my-mac --files` | Request file-only copy and paste. Choose **Allow Once** on the Mac. |
+| `gliff-mac my-mac --reconnect` | Limit the stock viewer’s retries to confirmed SSH keepalive timeouts. |
+| `gliff-mac my-mac --with-audio` | Request one audio stream before remote control begins. Clipboard stays off. |
+| `gliff-audio my-mac` | Optional [system audio companion](docs/audio.md). Requires a matching active viewer and Mac approval. |
 | `gliff-mac launcher my-mac` | Add a missing desktop shortcut for an already paired Mac. |
 | `gliff-mac check my-mac` | Check trust only. Does not test video or input. |
 
@@ -113,13 +119,29 @@ You should see the Mac desktop and a control indicator in the Mac menu bar. Clos
 gliff --video cpu --no-clipboard --server-bin '~/.local/bin/gliff-mac --screen' my-mac
 ```
 
-**Revoke access:** choose **Paired Devices → Forget …** on the Mac. **Stop Sharing & Pause Access** ends the active paired session and pauses *all* paired devices until you choose **Resume Paired Devices**. Removing a launcher does not revoke trust.
+**Revoke access:** choose **Paired Devices → device name → Forget …** on the Mac. **Stop Sharing & Pause Access** ends the active paired session and pauses *all* paired devices until you choose **Resume Paired Devices**. Removing a launcher does not revoke trust.
 
 **Protect both accounts.** Pairing uses a separate Ed25519 device key under `~/.local/share/gliff-mac/` on Linux. Each session signs a fresh, mode-specific challenge. The Mac stores trust records and private sockets under `~/.gliff-mac/`. The network address check is not authentication. Keep SSH access restricted and do not share private keys. Clipboard filtering is best effort; leave sharing off when handling secrets.
 
+### Copy and paste
+
+Choose only one sharing mode. Mac prompts expire after 45 seconds. Both sides must run compatible versions; update the Mac helper and the Linux adapter together. The Mac ignores its preexisting clipboard and skips items marked concealed or transient. **An item can transfer as soon as it is copied**, before a paste. Do not copy secrets while sharing.
+
+- Rich mode prefers PNG (8 MiB encoded, 12 megapixels), then basic HTML (256 KiB), then UTF-8 text (256 KiB). Formatting is limited to simple tags; attributes, links, embedded objects and CSS are not preserved. Use plain-text mode if an app requires it.
+- File mode: copy one ordinary local file in Finder or a Linux file manager, then paste into a folder on the other computer. Use a nonempty file up to 16 MiB. Folders, hidden paths, symlinks, executable files and unsupported extensions are excluded. Supported suffixes: `txt md csv tsv json pdf png jpg jpeg gif webp heic mp3 wav mp4 mov bin`. File type filters are not malware scanning.
+- The Mac stages incoming files with a download quarantine flag in a private temporary directory. Eight staging slots are available; a later transfer can reclaim eligible slots older than 24 hours. Paste the file somewhere permanent before relying on it. The stock client manages its own Linux staging area.
+
+### Keyboard, cursor and connection
+
+**Input** changes the next session. The default maps Super to Command and Alt to Option. Pick a swap or rotation to remap Control, Command and Option. Smooth Scrolling accumulates small movements independently on each axis. Shortcuts reserved by the Linux compositor may not reach the Mac. Cursor shapes are best effort; when macOS cannot provide a global shape, the viewer keeps its local pointer.
+
+**Video** reports actual FPS, the current 60/30/15 FPS cap, throughput and ACK time. Sustained queueing lowers the cap while keeping the desktop size fixed. Four clear sampling intervals allow one recovery step. A static screen may send very few frames. Stock Gliff advertises H.264, not HEVC.
+
+The optional `--reconnect` guard uses the existing window, not another viewer process. It permits up to three fresh authenticated attempts after recognized SSH keepalive timeouts, with 1/2/4 second delays. It cannot guarantee recovery after sleep or every Wi-Fi change. If the reason is ambiguous, close and launch again. Without this flag, the stock viewer handles reconnects normally.
+
 ### Mirror or extend?
 
-Mirroring the main display is the default. To give the viewer its own screen size, disconnect, then choose **Video → Virtual Display** on the Mac and reconnect. Leave **Keep Initial Resolution** off to follow window resizing. The setting persists. The display is removed when the worker exits.
+Mirroring the main display is the default. To give the viewer its own screen size, disconnect, then choose **Video → Virtual Display** on the Mac and reconnect. Leave **Keep Initial Resolution** off to follow window resizing. The setting persists. To override it for one client while idle, choose **Paired Devices → device name → Mirror main display** or **Virtual display**. Choose **Use Video menu default** to clear the override. Forgetting a device clears its override. The display is removed when the worker exits.
 
 > **Extended, not private.** Both screens share one login, keyboard focus, pointer and apps. Existing windows may remain on the physical display. Move a window to the new screen if you see only wallpaper. Windows can move back on disconnect.
 
@@ -141,7 +163,7 @@ Start on the Mac with `~/.local/bin/gliff-mac doctor --json`. If the helper is n
 | Busy | Close the other viewer. Only one live session is supported. |
 | No launcher entry | Verify `~/.local/bin/gliff-mac` is the adapter and rerun `gliff-mac launcher my-mac`. |
 
-For an upgrade, disconnect, quit the app, keep a rollback copy and replace the installed bundle with a fresh build. Review any helper conflict and recheck permissions. For removal, forget paired devices first, disable Open at Login, quit and remove the app. Remove the helper and launcher only after confirming they belong to this install. Review Remote Login separately; other applications may rely on it.
+For an upgrade, disconnect, quit the app, keep a rollback copy and replace the installed bundle with a fresh build. The device sockets changed in 0.9. Back up and replace the Mac helper with the new bundled `gliff-mac`, then refresh the Linux adapter and recheck permissions. For removal, forget paired devices first, disable Open at Login, quit and remove the app. Remove the helper and launcher only after confirming they belong to this install. Review Remote Login separately; other applications may rely on it.
 
 ## Development and automation
 

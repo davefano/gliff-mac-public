@@ -18,6 +18,11 @@ python3 -m venv .build/venv
 python3 tests/mcp.py
 python3 tests/client_setup.py
 python3 tests/launcher.py
+python3 tests/reconnect.py
+bash tests/audio.sh
+clang -std=c23 -fobjc-arc tests/transfer-board.m -framework AppKit -o .build/transfer-board
+.build/venv/bin/python tests/transfers.py '.build/Gliff Mac.app/Contents/MacOS/GliffMac'
+.build/venv/bin/python tests/congestion.py
 clang -std=c23 -fobjc-arc tests/board.m -framework AppKit -o .build/board
 .build/venv/bin/python tests/clipboard.py '.build/Gliff Mac.app/Contents/MacOS/GliffMac'
 .build/venv/bin/python tests/smoke.py

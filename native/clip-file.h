@@ -82,11 +82,13 @@ static NSData *clipFileSnapshot(NSPasteboard *board,NSString **name) {
 }
 
 #ifndef CLIP_FILE_TEST_ROOT
+static NSUUID *clipTestScope;
 static NSString *clipFileRoot(void) {
     char temp[PATH_MAX],resolved[PATH_MAX];
     size_t n=confstr(_CS_DARWIN_USER_TEMP_DIR,temp,sizeof(temp));
     if (!n || n>sizeof(temp) || !realpath(temp,resolved)) return nil;
-    return [@(resolved) stringByAppendingPathComponent:@"gliff-clipboard-v1"];
+    NSString *folder=clipTestScope ? [@"gliff-fixture-" stringByAppendingString:clipTestScope.UUIDString] : @"gliff-clipboard-v1";
+    return [@(resolved) stringByAppendingPathComponent:folder];
 }
 #else
 #define clipFileRoot() CLIP_FILE_TEST_ROOT

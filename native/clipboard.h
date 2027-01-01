@@ -68,6 +68,7 @@ int32_t gliffmac_clip_init(int32_t test,int32_t mode) {
             NSString *nonce=NSProcessInfo.processInfo.environment[@"GLIFF_TEST_UUID"];
             NSUUID *uuid=nonce ? [[NSUUID alloc] initWithUUIDString:nonce] : nil;
             if (!uuid) return 0;
+            clipTestScope=uuid;
             clipBoard=[NSPasteboard pasteboardWithName:[@"org.gliffmac.host.test." stringByAppendingString:uuid.UUIDString]];
         } else {
             if (!enabled) return 0;

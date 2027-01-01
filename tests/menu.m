@@ -27,6 +27,22 @@ int main(int argc,char **argv) { @autoreleasepool {
         NSMenuItem *option=[h.inputMenu itemAtIndex:i+1+(i==InputMappingCount)];
         assert(option.tag==i && option.target==h && option.action==@selector(changeInput:));
     }
+    for (NSString *name in @[@"rich",@"files",@"audio",@"sound",@"text",@"control",@"check"]) {
+        NSString *mode=[@"device-" stringByAppendingString:name];
+        assert(![socketName(mode) isEqual:devicePath(h.dir,name).lastPathComponent]);
+    }
+    h.audioApproved=YES; [h stopAudio]; assert(!h.audioApproved);
+    int pair[2]; assert(!socketpair(AF_UNIX,SOCK_STREAM,0,pair));
+    assert(write(pair[1],"hello",5)==5 && [h requestConnected:pair[0]]);
+    close(pair[1]); assert(![h requestConnected:pair[0]]); close(pair[0]);
+    for (int i=0;i<2;i++) {
+        NSTask *child=[NSTask new]; child.executableURL=[NSURL fileURLWithPath:@"/bin/sleep"];
+        child.arguments=@[@"5"]; assert([child launchAndReturnError:NULL]);
+        h.audioWorker=child; h.audioApproved=YES;
+        if (i) [h halt:nil]; else [h endAudio:nil];
+        [child waitUntilExit]; assert(child.terminationReason==NSTaskTerminationReasonUncaughtSignal);
+        assert(!h.audioApproved && !h.audioWorker);
+    }
     assert(h.root && h.setup && h.arm.target==h && h.control.target==h && h.stop.target==h);
     assert(h.next.itemArray.count==3 && h.devices != nil);
     assert(h.virtualDisplay.target==h && h.virtualDisplay.action==@selector(toggleVirtualDisplay:));

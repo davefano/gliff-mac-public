@@ -1,8 +1,8 @@
 # System audio from a paired Mac
 
 On a little-endian Linux desktop with Python 3 and `pw-cat` (PipeWire) or
-`pacat` (PulseAudio), place the executable `gliff-audio` beside the matching
-`gliff-mac` client. Pair the Mac normally first and open a control session with `gliff-mac HOST`. Keep that viewer open. Approve the separate audio request on the Mac. Start playback explicitly:
+`pacat` (PulseAudio), install `client/gliff-audio` from this source release beside the matching
+`gliff-mac` client (for example `install -m755 client/gliff-audio ~/.local/bin/` after checking for an existing file). Pair the Mac normally first and open a control session with `gliff-mac HOST --with-audio`. Approve audio on the Mac before control starts. Keep the viewer open. This permits one companion stream; to start a new one, reconnect and approve again. Start playback explicitly:
 
 ```sh
 gliff-audio HOST
@@ -18,8 +18,7 @@ notifications and calls, not just audio from one window. The Mac needs an
 active display and existing Screen & System Audio Recording permission for
 Gliff Mac (macOS 15+). Protected content may be silent. ScreenCaptureKit uses
 a display filter but only an audio output is registered. No screen frames or
-microphone samples are sent. Audio is independent of any video session;
-closing the viewer does not stop it. There is no A/V synchronization.
+microphone samples are sent. The separate audio worker is tied to the paired video session. Closing the viewer, pausing or forgetting the device stops it. Choose **Stop Audio** to keep video running. There is no A/V synchronization.
 
 ## Integration contract
 

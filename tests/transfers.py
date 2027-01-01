@@ -46,9 +46,9 @@ try:
         start('files'); receive(request(1,None,3,'../bad.txt'),b'xyz',False)
         receive(request(2,None,4),b'xyz',False)
         receive(request(3,None,len(raw)),raw)
-        staged=P(os.fsdecode(board('file-read',file).strip())); assert staged.parent.parent.name=='gliff-clipboard-v1'
+        staged=P(os.fsdecode(board('file-read',file).strip())); assert staged.parent.parent.name=='gliff-fixture-'+nonce.upper()
         assert staged.name=='sample.bin' and staged.read_bytes()==raw and uuid.UUID(staged.parent.name)
-        staged.unlink(); staged.parent.rmdir()
+        staged.unlink(); staged.parent.rmdir(); staged.parent.parent.rmdir()
         board('file',file); assert get()==(5,[1,[],[['sample.bin',len(raw),False]]],b'')
         send(9,[1,1,[1,[0]]]); assert get()[1]==[1,0,262144,False]
         send(13,[1,262145]); assert get()==(11,[1],b'')

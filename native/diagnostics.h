@@ -41,7 +41,8 @@ static NSDictionary *diagnosticReport(uint32_t kind, NSString *home) {
         out[@"armed"]=@([s[@"armed"] boolValue]);
         out[@"pairing"]=s[@"pairing"] ? @([s[@"pairing"] boolValue]) : NSNull.null;
         out[@"virtual_requested"]=s[@"virtual_requested"] ? @([s[@"virtual_requested"] boolValue]) : NSNull.null;
-        out[@"clipboard_enabled"]=@([s[@"text"] boolValue]);
+        out[@"clipboard_enabled"]=@([s[@"text"] boolValue] || [s[@"files"] boolValue]);
+        out[@"audio_enabled"]=s[@"audio"] ? @([s[@"audio"] boolValue]) : NSNull.null;
         out[@"login_enabled"]=([s[@"login"] integerValue]==1 ? @YES : @NO);
         out[@"host_version"]=s[@"version"] ?: @"unknown";
     }

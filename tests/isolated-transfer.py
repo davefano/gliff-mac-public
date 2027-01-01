@@ -53,8 +53,8 @@ with tempfile.TemporaryDirectory(dir='/private/tmp',prefix='gliff-fixture-') as 
             received=board('file-read',sample) if mode=='files' else board('png-read' if mode=='png' else 'html-read')
             if received.returncode==0:
                 if mode=='files':
-                    staged=P(os.fsdecode(received.stdout.strip()));assert staged.name=='sample.bin' and staged.parent.parent.name=='gliff-clipboard-v1' and uuid.UUID(staged.parent.name)
-                    assert staged.read_bytes()==sample.read_bytes(); staged.unlink(); staged.parent.rmdir()
+                    staged=P(os.fsdecode(received.stdout.strip()));assert staged.name=='sample.bin' and staged.parent.parent.name=='gliff-fixture-'+nonce.upper() and uuid.UUID(staged.parent.name)
+                    assert staged.read_bytes()==sample.read_bytes(); staged.unlink(); staged.parent.rmdir(); staged.parent.parent.rmdir()
                 elif mode=='png':assert received.stdout.startswith(b'\x89PNG') and int.from_bytes(received.stdout[16:20],'big')==2
                 else:assert received.stdout==b'<b>hello</b>'
                 print(host,mode,'Linux -> Mac passed',flush=True);time.sleep(.95)

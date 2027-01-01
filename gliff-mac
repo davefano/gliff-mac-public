@@ -9,7 +9,7 @@ case "${1:-}" in
     echo 'Gliff Mac not found in Applications.' >&2; exit 69 ;;
   --status) exec /usr/bin/nc -d -U "$HOME/.gliff-mac/status" ;;
   --client) exec /usr/bin/nc -d -U "$HOME/.gliff-mac/client" ;;
-  --pair|--device-check|--device-control|--device-text|--device-rich|--device-files|--device-audio)
+  --pair|--device-check|--device-control|--device-text|--device-rich|--device-files|--device-audio|--device-sound)
     mode=${1#--}; shift
     # Restrict the generic bridge to an IPv4 tailnet SSH connection.
     printf '%s\n' "${SSH_CONNECTION:-}" | /usr/bin/awk '
@@ -20,4 +20,5 @@ case "${1:-}" in
   *) echo 'usage: gliff-mac --status | (--pattern | --screen | --control) --stdio' >&2; exit 64 ;;
 esac
 [ "${1:-}" = --stdio ] || exit 64
+case "$mode" in device-*) mode=socket-$mode ;; esac
 exec /usr/bin/nc -U "$HOME/.gliff-mac/$mode"

@@ -16,7 +16,7 @@
     if (getenv("TEST_CANCEL")) self.generation++;
     return self.approve;
 }
-- (BOOL)allowExtra:(NSString *)mode device:(NSString *)name {
+- (BOOL)allowExtra:(NSString *)mode device:(NSString *)name fd:(int)fd {
     if (getenv("TEST_CHANGED")) self.generation++;
     return getenv("TEST_ALLOW_ONCE")!=NULL;
 }
@@ -29,7 +29,7 @@ int main(int argc,char **argv) { @autoreleasepool {
     assert(argc==3); signal(SIGPIPE,SIG_IGN); alarm(15); umask(077);
     PairFixture *h=[PairFixture new]; h.dir=[NSString stringWithUTF8String:argv[1]];
     if (getenv("TEST_VIEWER")) {
-        h.worker=[ActiveFixture new]; h.sharing=YES; h.interactive=YES;
+        h.audioApproved=getenv("TEST_SOUND")!=NULL; h.worker=[ActiveFixture new]; h.sharing=YES; h.interactive=YES;
         h.activeDevice=@(getenv("TEST_VIEWER"));
     }
     h.approve=getenv("TEST_REJECT")==NULL;
