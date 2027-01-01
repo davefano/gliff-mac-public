@@ -6,16 +6,16 @@ with tempfile.TemporaryDirectory() as d:
     root=pathlib.Path(d)
     def host(mode, **flags):
         a,b=socket.socketpair(); a.settimeout(5)
-        p=Popen(['.build/pair-test',d,mode],stdin=b,env=dict(os.environ,**flags)); b.close()
+        p=Popen(['.build/pair-test',d,mode],stdin=b,stderr=sp.PIPE if mode=="pair-request" else None,env=dict(os.environ,**flags)); b.close()
         return p,a
     def finish(p,s):
         s.close()
         if p.poll() is None: p.terminate()
-        assert p.wait(timeout=3) in (0,-15)
+        assert p.wait(timeout=3) in (0,-15), (p.args[-1],p.returncode)
     def request(mode,key,**flags):
         p,s=host(mode,**flags)
         try:
-            data=b'linux' + (b' '+pathlib.Path(str(key)+'.pub').read_bytes().split()[1] if mode=='pair' else b'')
+            data=b'linux' + (b' '+pathlib.Path(str(key)+'.pub').read_bytes().split()[1] if mode in ('pair','pair-request') else b'')
             s.sendall(data+b'\n'); msg=s.recv(256)
             if not msg:return b''
             assert re.fullmatch(b'GliffMac-v1 '+mode.encode()+b' [0-9a-f]{64}\n',msg)
@@ -55,3 +55,23 @@ with tempfile.TemporaryDirectory() as d:
     with patch('subprocess.Popen',spawn), patch('socket.gethostname',return_value='linux'), contextlib.redirect_stdout(None):
         exchange('fixture','pair');exchange('fixture','device-check')
     print('Portable client pair + check passed')
+
+    (root/'device-linux').unlink()
+    enabled=dict(TEST_CLOSED='1',TEST_ENABLED='1')
+    for flags in [dict(TEST_CLOSED='1'),dict(TEST_ENABLED='1')]+[dict(enabled,**{flag:'1'}) for flag in ['TEST_PAUSED','TEST_ARMED','TEST_LIMIT','TEST_VIEWER','TEST_REJECT','TEST_CANCEL','TEST_DISABLE']]:
+        assert not request('pair-request',key,**flags) and not (root/'device-linux').exists(),flags
+    import io
+    prompts=[]
+    def incoming(args,*a,**kw):
+        if args[0]!='/usr/bin/ssh':return Popen(args,*a,**kw)
+        mode=args[-2][2:]; p,s=host(mode,**enabled)
+        if mode=='pair-request': prompts.append(p.stderr)
+        p.stdin=s.makefile('wb',buffering=0); p.stdout=s.makefile('rb',buffering=0); s.close(); return p
+    output=io.StringIO()
+    with patch('subprocess.Popen',incoming),patch('socket.gethostname',return_value='linux'),contextlib.redirect_stdout(output):
+        client['main'](['request','new-mac'])
+    code=prompts[0].readline().strip().decode()
+    assert re.fullmatch('[0-9]{3} [0-9]{3}',code) and 'Verification code: '+code in output.getvalue()
+    assert 'Trust verified.' in output.getvalue()
+    assert request('pair-request',bad,**enabled)==b'name-in-use\n'
+    print('Linux-initiated pairing: matching codes, verified trust, opt-in, busy, pause, cooldown, revocation and duplicate checks passed')

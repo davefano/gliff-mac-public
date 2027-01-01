@@ -13,7 +13,7 @@ Gliff viewer ── SSH over Tailscale ── SSH helper ── menu bar app
              ← system audio         optional companion
 ```
 
-**Experimental · v0.9.0-rc.1 · source candidate.** Build the app on your Mac. This release does not include a notarized installer. It supports one viewer at a time and an already logged-in Mac, not FileVault preboot access. It is not an RDP or VNC server.
+**Experimental · v0.9.1-dev.1 · development source.** Build the app on your Mac. This release does not include a notarized installer. It supports one viewer at a time and an already logged-in Mac, not FileVault preboot access. It is not an RDP or VNC server.
 
 ## Quick start
 
@@ -59,7 +59,16 @@ Click the display icon in the Mac menu bar → **Setup & Permissions**:
 
 Quit and reopen the installed app if macOS requests it. Choose **Open at Login** if you want it available after signing in.
 
-### 3. Install the adapter on Linux
+### 3. Choose a Mac from Omarchy (recommended)
+
+1. On the Mac, check **Enable Remote Access** in **Setup & Permissions** to accept pairing requests. This is off by default. It does not enable SSH, grant permissions or trust any device.
+2. For a fresh Linux install, choose **Copy Linux Installer** on the Mac. Review the command, transfer it to a Linux Bash terminal and enter the verified SSH alias. It checks both downloads against the Mac build and adds **Gliff Mac** to your launcher. Requires GTK 3 and PyGObject (`gtk3` and `python-gobject` on Arch). If you already have the source on Linux, see [manager setup](docs/manager.md). Conflicting files are never replaced.
+3. Open **Gliff Mac** on Linux, select the Mac and choose **Request access**. Compare all six digits on the two screens. Choose **Trust Device** on the Mac only if they match and you started this request. There’s no invitation to start first. The prompt expires after two minutes. Decline unfamiliar requests.
+4. The manager checks the new key, adds a per-Mac shortcut and opens the stock viewer. Clipboard and audio stay off. A paired device can request future control and plain text without another prompt. Turn off **Enable Remote Access** to stop new requests; use **Paired Devices → Forget** to revoke existing trust.
+
+For a terminal-only request use `gliff-mac request my-mac`. This verifies trust without opening a viewer. The following manual steps are an alternative, not required after successful setup.
+
+### 3a. Manual alternative: install the adapter on Linux
 
 With the Mac app running, copy the adapter it bundles over verified SSH. This refuses to overwrite an existing command. **Shortcut:** choose **Pair New Device → Copy Install & Pair** on the Mac. This starts the 90-second invitation. Paste the command in a Linux terminal, enter the SSH alias when prompted, and skip to the fingerprint comparison in step 4. Review a copied shell command before running it. If you already installed the adapter, go directly to step 4.
 
@@ -82,7 +91,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 The adapter and the Mac helper have the same command name but different jobs. Do not copy the Mac shell helper to Linux. The adapter does not replace `/usr/bin/gliff`.
 
-### 4. Pair once, then connect
+### 4. Manual alternative: invite and connect
 
 On the Mac choose **Pair New Device → Start Pairing**. Within 90 seconds, run on Linux:
 

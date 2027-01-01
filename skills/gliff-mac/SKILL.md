@@ -11,7 +11,7 @@ For a fresh Mac, use `gliff-mac setup HOST --dmg FILE --json` on Linux with an e
 
 1. On the Mac, use the installed app executable (for example, `"/Applications/Gliff Mac.app/Contents/MacOS/GliffMac" status --json`). Use `permissions` for permission diagnostics. Have the person at the Mac open Setup & Permissions, approve Screen Recording and install the SSH helper. Accessibility is for keyboard and mouse control. Follow macOS restart prompts.
 2. On Linux, with authorization to set up this viewer, run `gliff-mac check HOST`. If already trusted, skip pairing.
-3. For a new pairing, have the Mac user start pairing in the menu bar. Run `gliff-mac pair HOST` on Linux. The person must compare the full fingerprints on both devices and choose Trust Device only on an exact match. Stop on a mismatch or timeout. Recheck with `gliff-mac check HOST` before connecting.
+3. For a new pairing with incoming requests enabled, have the user select the Mac in the Linux manager and compare all six digits locally before approval. Do not relay codes. Otherwise have the Mac user start pairing in the menu bar. Run `gliff-mac pair HOST` on Linux. The person must compare the full fingerprints on both devices and choose Trust Device only on an exact match. Stop on a mismatch or timeout. Recheck with `gliff-mac check HOST` before connecting.
 4. Only when the user requests a control session, run `gliff-mac HOST`. This is not view-only. Add `--clipboard` only with separate consent for bidirectional plain text; existing text may transfer. Close the viewer to disconnect. The Mac user can stop sharing from the menu bar.
 
 Never request or relay passwords, keys, clipboard text, screen contents or pairing material. Installing a skill or configuring MCP is not permission to connect.

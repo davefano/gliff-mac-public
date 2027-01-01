@@ -33,3 +33,15 @@ clang -std=c23 -fobjc-arc tests/board.m -framework AppKit -o .build/board
 ## Distribution
 
 Use a clean build directory. Local builds use an ad-hoc signature. For your own signed distribution, review `packaging/notarize.sh` and `packaging/dmg.sh` first. These require your own Developer ID, Apple notarization credentials, Xcode tools and `uvx`; they upload artifacts to Apple. Never commit signing credentials. A signed bundle identifies its signer. Publish a verified Team ID separately for administrators using the Linux management commands. Keep licenses and notices with the app.
+
+## Connection manager and pairing checks
+
+After building, run `tests/menu.sh`, `tests/pairing.sh`, `python3 tests/bridge091.py`, `python3 tests/launcher.py` and `python3 tests/manager.py`. These use isolated files, synthetic prompts or temporary keys, not real approvals. For an explicitly authorized Linux fixture with Sway, GTK 3, Python GObject, grim, GNU coreutils, desktop-file-utils and OpenSSH:
+
+```sh
+python3 tests/pair-linux.py HOST
+python3 tests/manager-install.py HOST
+python3 tests/manager-ui.py HOST
+```
+
+The first runs the Linux adapter over a dedicated SSH stream against a temporary Mac socketpair host. The others use fake SSH or adapter responses under disposable homes. They do not test real on-screen Mac approval. Before release, test an idle Mac with the matching installed bundle and helper: compare codes, decline once, verify cancellation, approve a fresh request, verify launch, close the viewer, forget the device and check that saved credentials alone cannot reconnect.

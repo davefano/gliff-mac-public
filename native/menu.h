@@ -49,7 +49,7 @@ int32_t gliffmac_worker(void) {
 @property(strong) NSTask *worker, *audioWorker;
 @property(strong) NSMutableArray *sources;
 @property(copy) NSString *dir, *note;
-@property double until, pairUntil;
+@property double until, pairUntil, nextRequest;
 @property(copy) NSString *activeDevice, *shareLabel;
 @property(strong) NSMenuItem *invite, *devicesRow, *devicePause, *endAudioItem;
 @property(strong) NSMenu *devices;
@@ -132,7 +132,7 @@ int32_t gliffmac_worker(void) {
     [self refresh];
 }
 - (void)allow:(id)sender {
-    if (!CGPreflightScreenCaptureAccess() || self.worker || self.pairing) return;
+    if (!CGPreflightScreenCaptureAccess() || self.worker || self.pairing || self.verifying) return;
     self.interactive = sender == self.control;
     self.note = nil; self.until = NSProcessInfo.processInfo.systemUptime+60; [self refresh];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,61*NSEC_PER_SEC),dispatch_get_main_queue(),^{ [self refresh]; });
@@ -152,15 +152,16 @@ int32_t gliffmac_worker(void) {
 - (void)acceptClient:(int)fd mode:(NSString *)mode {
     uid_t u; gid_t g;
     if (getpeereid(fd,&u,&g) || u != getuid()) { close(fd); return; }
-    if ([mode isEqual:@"client"]) {
-        NSData *script=[NSData dataWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"gliff-client" ofType:nil]];
+    if ([mode isEqual:@"client"] || [mode isEqual:@"manager"]) {
+        NSString *resource=[mode isEqual:@"client"] ? @"gliff-client" : @"gliff-manager";
+        NSData *script=[NSData dataWithContentsOfFile:[NSBundle.mainBundle pathForResource:resource ofType:nil]];
         if (script.length && script.length<32768) send(fd,script.bytes,script.length,MSG_DONTWAIT);
         close(fd); return;
     }
     if ([mode isEqual:@"status"]) {
-        dprintf(fd,"accessibility=%s screen=%s armed=%d session=%s mode=%s decision=%s last_live_exit=%s viewer=%s login=%ld text=%d files=%d version=%s pairing=%d devices_paused=%d virtual_requested=%d audio=%d %s\n",AXIsProcessTrusted()?"granted":"not-granted",CGPreflightScreenCaptureAccess()?"granted":"not-granted",self.armed,self.sharing?(self.interactive?"control":"live"):self.worker?"pattern":"idle",self.armed?(self.interactive?"control":"view"):"none",(self.lastDecision ?: @"none").UTF8String,(self.lastExit ?: @"none").UTF8String,self.activeDevice.UTF8String?:"none",(long)SMAppService.mainAppService.status,self.textSharing,self.fileSharing,[[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] UTF8String],self.pairing,self.devicesPaused,self.virtualRequested,self.audioWorker!=nil,(self.stats ?: @"stats=none").UTF8String); close(fd); return;
+        dprintf(fd,"accessibility=%s screen=%s armed=%d session=%s mode=%s decision=%s last_live_exit=%s viewer=%s login=%ld text=%d files=%d version=%s pairing=%d devices_paused=%d virtual_requested=%d audio=%d pair_requests=%d %s\n",AXIsProcessTrusted()?"granted":"not-granted",CGPreflightScreenCaptureAccess()?"granted":"not-granted",self.armed,self.sharing?(self.interactive?"control":"live"):self.worker?"pattern":"idle",self.armed?(self.interactive?"control":"view"):"none",(self.lastDecision ?: @"none").UTF8String,(self.lastExit ?: @"none").UTF8String,self.activeDevice.UTF8String?:"none",(long)SMAppService.mainAppService.status,self.textSharing,self.fileSharing,[[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] UTF8String],self.pairing,self.devicesPaused,self.virtualRequested,self.audioWorker!=nil,self.requestsEnabled,(self.stats ?: @"stats=none").UTF8String); close(fd); return;
     }
-    if ([mode isEqual:@"pair"] || [mode hasPrefix:@"device-"]) { [self handleDevice:fd mode:mode]; return; }
+    if ([mode isEqual:@"pair"] || [mode isEqual:@"pair-request"] || [mode hasPrefix:@"device-"]) { [self handleDevice:fd mode:mode]; return; }
     if (self.pairing || self.verifying) { close(fd); return; }
     [self startClient:fd mode:mode device:nil];
 }
@@ -284,7 +285,7 @@ int32_t gliffmac_worker(void) {
     int lock = open([self.dir stringByAppendingPathComponent:@"lock"].fileSystemRepresentation,O_CREAT|O_RDWR|O_CLOEXEC|O_NOFOLLOW,0600);
     if (lock<0 || flock(lock,LOCK_EX|LOCK_NB)) exit(75);
     self.sources = [NSMutableArray array];
-    for (NSString *name in @[@"status",@"client",@"pattern",@"screen",@"control",@"pair",@"device-control",@"device-text",@"device-rich",@"device-files",@"device-audio",@"device-sound",@"device-check"]) [self listen:name];
+    for (NSString *name in @[@"status",@"client",@"manager",@"pattern",@"screen",@"control",@"pair",@"pair-request",@"device-control",@"device-text",@"device-rich",@"device-files",@"device-audio",@"device-sound",@"device-check"]) [self listen:name];
     self.item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     [self buildMenu];
     NSString *once=[self.dir stringByAppendingPathComponent:@"enable-login-once"];

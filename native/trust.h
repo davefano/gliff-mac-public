@@ -1,6 +1,7 @@
 // A same-UID Unix connection alone never confers control. Verify an OpenSSH
 // signature on a fresh, mode-specific challenge using the enrolled public key.
 #include <poll.h>
+#include <CommonCrypto/CommonDigest.h>
 static BOOL readExact(int fd, void *buf, size_t n) {
     double deadline=NSProcessInfo.processInfo.systemUptime+6;
     while(n) {
@@ -14,7 +15,7 @@ static BOOL readExact(int fd, void *buf, size_t n) {
     }
     return YES;
 }
-static BOOL verifyDevice(int fd, NSString *mode, NSString *signers, NSString *principal) {
+static BOOL verifyDevice(int fd, NSString *mode, NSString *signers, NSString *principal, NSData * __strong *verifiedChallenge) {
     @autoreleasepool {
         struct timeval timeout={6,0};
         if(setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout))) return NO;
@@ -45,6 +46,7 @@ static BOOL verifyDevice(int fd, NSString *mode, NSString *signers, NSString *pr
             ok=ok && verify.terminationStatus==0;
         }
         [[NSFileManager defaultManager] removeItemAtURL:tmp error:NULL];
+        if (ok && verifiedChallenge) *verifiedChallenge=challenge;
         return ok;
     }
 }

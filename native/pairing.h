@@ -18,7 +18,8 @@ static NSString *deviceFingerprint(NSString *path) {
     return parts[1];
 }
 static NSDictionary *deviceProof(int fd, NSString *mode, NSString *dir) {
-    BOOL pair=[mode isEqual:@"pair"];
+    BOOL requestPair=[mode isEqual:@"pair-request"];
+    BOOL pair=requestPair || [mode isEqual:@"pair"];
     char line[160]; size_t len=0;
     double end=NSProcessInfo.processInfo.systemUptime+6;
     for (;;) {
@@ -34,7 +35,7 @@ static NSDictionary *deviceProof(int fd, NSString *mode, NSString *dir) {
     if (parts.count!=(pair?2:1) || !deviceName(parts[0])) return nil;
     NSString *name=parts[0], *path=devicePath(dir,name);
     if (!pair) {
-        if (![NSFileManager.defaultManager fileExistsAtPath:path] || !verifyDevice(fd,mode,path,name)) return nil;
+        if (![NSFileManager.defaultManager fileExistsAtPath:path] || !verifyDevice(fd,mode,path,name,NULL)) return nil;
         return @{@"name":name};
     }
     NSString *key=parts[1];
@@ -48,9 +49,21 @@ static NSDictionary *deviceProof(int fd, NSString *mode, NSString *dir) {
     if (!fp) return nil;
     NSData *record=[[NSString stringWithFormat:@"%@ ssh-ed25519 %@\n",name,key] dataUsingEncoding:NSASCIIStringEncoding];
     if (![record writeToFile:tmp options:NSDataWritingWithoutOverwriting error:NULL]) return nil;
-    BOOL valid=verifyDevice(fd,mode,tmp,name);
+    NSData *challenge=nil;
+    BOOL valid=verifyDevice(fd,mode,tmp,name,&challenge);
     [NSFileManager.defaultManager removeItemAtPath:tmp error:NULL];
-    return valid ? @{@"name":name,@"fingerprint":fp,@"record":record} : nil;
+    if (!valid) return nil;
+    NSMutableDictionary *proof=[@{@"name":name,@"fingerprint":fp,@"record":record} mutableCopy];
+    if (requestPair) {
+        // Display only. Authentication always requires the full OpenSSH proof.
+        NSMutableData *transcript=[challenge mutableCopy]; [transcript appendData:record];
+        unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+        CC_SHA256(transcript.bytes,(CC_LONG)transcript.length,digest);
+        uint32_t prefix; memcpy(&prefix,digest,sizeof(prefix));
+        unsigned code=ntohl(prefix)%1000000;
+        proof[@"code"]=[NSString stringWithFormat:@"%03u %03u",code/1000,code%1000];
+    }
+    return proof;
 }
 // Preserve existing signer records even when the device name equals a mode.
 static NSString *socketName(NSString *mode) {

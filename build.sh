@@ -11,7 +11,11 @@ install -m644 assets/GliffMac.icns "$app/Contents/Resources/GliffMac.icns"
 install -m755 gliff-mac "$app/Contents/Resources/gliff-mac"
 install -m755 client/gliff-audio "$app/Contents/Resources/gliff-audio"
 install -m644 client/gliff-mac "$app/Contents/Resources/gliff-client"
-test "$(wc -c <client/gliff-mac)" -lt 32768
+install -m644 client/gliff-manager "$app/Contents/Resources/gliff-manager"
+for f in client/gliff-mac client/gliff-manager; do test "$(wc -c <"$f")" -lt 32768; done
+adapter=$(shasum -a 256 client/gliff-mac | cut -d' ' -f1)
+manager=$(shasum -a 256 client/gliff-manager | cut -d' ' -f1)
+sed "s/@CLIENT@/$adapter/; s/@MANAGER@/$manager/" client/install-manager.sh.in > "$app/Contents/Resources/install-manager.sh"
 for skill in gliff-mac gliff-mac-troubleshoot gliff-mac-fleet; do
     dest="$app/Contents/Resources/skills/$skill"
     mkdir -p "$dest"
@@ -26,8 +30,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>Gliff Mac</string>
 <key>CFBundleExecutable</key><string>GliffMac</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.9.0-rc.1</string>
-<key>CFBundleVersion</key><string>18</string>
+<key>CFBundleShortVersionString</key><string>0.9.1-dev.1</string>
+<key>CFBundleVersion</key><string>19</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>LSUIElement</key><true/>
 <key>NSScreenCaptureUsageDescription</key><string>Share the selected display with a viewer you authorize in the Gliff menu.</string>

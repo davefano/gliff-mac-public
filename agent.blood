@@ -1,6 +1,6 @@
 namespace gliffmac
 
-priv const AGENT_VERSION: str = "0.9.0-rc.1"
+priv const AGENT_VERSION: str = "0.9.1-dev.1"
 
 priv fn report_kind(name: str) -> u32 {
     if name == "status" { return 1 }

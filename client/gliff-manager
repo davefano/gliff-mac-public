@@ -1,0 +1,393 @@
+#!/usr/bin/python3 -I
+"""Gliff Mac connection manager for Linux. Discovery never contacts a peer."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import selectors
+import shlex
+import signal
+import subprocess as sp
+import tempfile
+import threading
+import time
+
+HERE = Path(__file__).resolve()
+CLIENT = str(HERE.with_name('gliff-mac'))
+HOST = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,126}')
+CODE = re.compile(rb'Verification code: ([0-9]{3} [0-9]{3})\r?')
+
+
+def install():
+    if not re.fullmatch(r'[/a-zA-Z0-9_. +@-]+', str(HERE)):
+        raise ValueError('Unsupported launcher path. Use ~/.local/bin/gliff-manager.')
+    for exe in (HERE, Path(CLIENT)):
+        if not exe.is_file() or not os.access(exe, os.X_OK):
+            raise ValueError(f'Install executable {exe} first.')
+    data = Path(os.environ.get('XDG_DATA_HOME') or '.')
+    if not data.is_absolute():
+        data = Path.home()/'.local/share'
+    entry = data/'applications/gliff-manager.desktop'
+    text = f'''[Desktop Entry]
+Type=Application
+Name=Gliff Mac
+GenericName=Remote Desktop Manager
+Comment=Find, pair and open Macs over SSH
+Exec="{HERE}"
+Icon=gliff-manager
+Terminal=false
+Categories=Network;RemoteAccess;
+Keywords=Gliff;Mac;SSH;Pair;Remote;Desktop;
+'''
+    icon = data/'icons/hicolor/scalable/apps/gliff-manager.svg'
+    publish(icon, '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="128" height="128"><rect width="100" height="100" rx="23" fill="#0e0e0e"/><path d="M82 34H63Q62 29 56 29H42Q36 29 36 36V53Q36 60 43 60H56Q63 60 63 53V52H49V39H82V55Q82 68 72 72C65 75 70 84 64 84C58 84 64 73 54 73H49C39 73 48 92 39 92C31 92 41 74 30 71Q18 67 18 54V35Q18 15 39 15H61Q81 15 82 34Z" fill="#ed243d"/></svg>\n''')
+    publish(entry, text)
+    print(f'Launcher ready: {entry}')
+
+
+def publish(path, text):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent) as tmp:
+        tmp.write(text.encode())
+        tmp.flush()
+        try:
+            os.link(tmp.name, path)
+        except FileExistsError:
+            if path.is_symlink() or not path.is_file() or path.read_bytes() != text.encode():
+                raise FileExistsError(f'Existing file left unchanged: {path}') from None
+
+
+def aliases(config):
+    # Literal Host declarations only. Never invoke ssh -G, evaluate Match exec,
+    # follow Include, or expand shell/SSH substitutions during discovery.
+    result = {}
+    active = []
+    for line in config.splitlines():
+        match = re.fullmatch(r'\s*([A-Za-z]+)(?:\s*=\s*|\s+)(.*)', line)
+        if not match:
+            continue
+        key = match[1].lower()
+        if key in ('host', 'match', 'include'):
+            active = []
+        try:
+            args = shlex.split(match[2], comments=True)
+        except ValueError:
+            continue
+        if key == 'host':
+            active = [result.setdefault(name, {}) for name in args if HOST.fullmatch(name)]
+        elif len(args) == 1 and key in ('hostname', 'user', 'port', 'identityfile', 'hostkeyalias'):
+            value = args[0]
+            if key == 'identityfile':
+                if not re.fullmatch(r'(?:~/|/)[a-zA-Z0-9_./@+-]+', value):
+                    continue
+            elif not HOST.fullmatch(value) or (key == 'port' and not value.isdigit()):
+                continue
+            for options in active:
+                options.setdefault(key, value)
+    return result
+
+
+def discover():
+    home = Path.home()
+    try:
+        config = aliases((home/'.ssh/config').read_text(errors='replace'))
+    except OSError:
+        config = {}
+    found = {name: 'SSH alias' for name in config}
+    try:
+        raw = sp.check_output(['/usr/bin/tailscale', 'status', '--json'], timeout=4,
+                              stdin=sp.DEVNULL, stderr=sp.DEVNULL)
+        peers = json.loads(raw).get('Peer') or {}
+        for peer in peers.values():
+            if not isinstance(peer, dict) or peer.get('OS') not in ('macOS', 'darwin'):
+                continue
+            name = str(peer.get('DNSName') or '').split('.')[0] or peer.get('HostName')
+            if isinstance(name, str) and HOST.fullmatch(name):
+                targets = {name.lower()}
+                targets.update(str(v).lower() for v in peer.get('TailscaleIPs') or [])
+                targets.add(str(peer.get('DNSName') or '').lower().rstrip('.'))
+                matched = [a for a, opts in config.items() if opts.get('hostname', a).lower().rstrip('.') in targets]
+                for alias in matched or [name]:
+                    found[alias] = 'Tailscale' if peer.get('Online') else 'Tailscale · offline'
+    except (OSError, sp.SubprocessError, ValueError, AttributeError):
+        pass
+    root = home/'.local/share/gliff-mac'
+    try:
+        saved = {p.name for p in root.iterdir() if HOST.fullmatch(p.name) and (p/'device').is_file()}
+    except OSError:
+        saved = set()
+    for name in saved:
+        found[name] = 'Saved · not verified'
+    return config, found, saved
+
+
+def command(action, host, config):
+    if not HOST.fullmatch(host):
+        raise ValueError('Use a simple SSH alias or hostname.')
+    if action in ('request', 'check'):
+        return [CLIENT, action, host]
+    if action != 'status':
+        raise ValueError('Unknown action')
+    args = ['/usr/bin/ssh', '-F', '/dev/null', '-T', '-oBatchMode=yes',
+            '-oStrictHostKeyChecking=yes', '-oUpdateHostKeys=no', '-oConnectTimeout=8']
+    for key, value in config.get(host, {}).items():
+        args.append(f'-o{key}={value}')
+    return [*args, '--', host, '~/.local/bin/gliff-mac --status']
+
+
+def readiness(rc, output, saved):
+    fields = set(output.split())
+    if rc:
+        note = 'Check SSH login, the known host key and the Mac helper. Open Gliff Mac on the Mac.'
+    elif b'devices_paused=1' in fields:
+        return 'Resume paired devices on the Mac, then retry.', 'status'
+    elif fields.intersection({b'screen=not-granted', b'accessibility=not-granted'}):
+        return 'Grant Screen Recording and Accessibility to Gliff Mac on the Mac, then retry.', 'status'
+    elif b'pair_requests=0' in fields:
+        note = 'Open Setup & Permissions → Enable Remote Access on the Mac, then retry.'
+    elif b'pair_requests=1' not in fields:
+        note = 'For requests, update Gliff Mac on both devices. Or choose Pair New Device → Start Pairing on the Mac and run gliff-mac pair HOST.'
+    else:
+        if not saved:
+            return 'Ready to request access. Keep the Mac nearby to compare codes.', 'request'
+        note = 'Saved key found. Verify trust before opening.'
+    return note, 'check' if saved else 'status'
+
+
+def open_verified(host, mode, rc, token):
+    if token.is_set() or rc != 0 or mode not in ('check', 'request') or not HOST.fullmatch(host):
+        return False
+    sp.Popen([CLIENT, host], start_new_session=True, stdin=sp.DEVNULL)
+    return True
+
+
+def run(argv, cancel, on_code, timeout):
+    # Drain bounded stdout only. Never render remote banners or stderr in GTK.
+    with sp.Popen(argv, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.DEVNULL,
+                  start_new_session=True) as proc, selectors.DefaultSelector() as poll:
+        poll.register(proc.stdout, selectors.EVENT_READ)
+        end = time.monotonic() + timeout
+        output = b''
+        try:
+            while not cancel.is_set() and time.monotonic() < end:
+                if poll.select(.1):
+                    chunk = os.read(proc.stdout.fileno(), 4096)
+                    if not chunk:
+                        poll.unregister(proc.stdout)
+                    output += chunk
+                    if len(output) > 16384:
+                        break
+                    for line in output.split(b'\n')[:-1]:
+                        match = CODE.fullmatch(line)
+                        if match and on_code:
+                            on_code(match[1].decode())
+                            on_code = None
+                if not poll.get_map() and proc.poll() is not None:
+                    return proc.returncode, output
+            return -1, b''
+        finally:
+            if proc.poll() is None:
+                try:
+                    os.killpg(proc.pid, signal.SIGTERM)
+                    proc.wait(timeout=1)
+                except sp.TimeoutExpired:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+
+CSS = b'''
+window { background: #0e0e0e; }
+label { color: #f8f6f6; }
+#brand { color: #ed243d; font-size: 14px; font-weight: bold; letter-spacing: 2px; }
+#title { font-size: 24px; font-weight: bold; }
+#note, #source { color: #c2babb; font-size: 13px; }
+#code { font: bold 32px monospace; letter-spacing: 4px; }
+entry, button, list { background: #1b191a; color: #fff; border: 1px solid #373335; border-radius: 9px; box-shadow: none; text-shadow: none; }
+button, entry { padding: 6px 12px; }
+row { padding: 10px; border-radius: 8px; }
+button:hover, row:hover { background: #34282b; }
+#primary { background: #ed243d; color: white; font-weight: bold; border-color: #ed243d; }
+#primary:hover { background: #ce1830; }
+'''
+
+
+def gui():
+    try:
+        import gi
+        gi.require_version('Gtk', '3.0')
+        from gi.repository import Gtk, GLib, Gdk, Pango
+    except (ImportError, ValueError):
+        raise SystemExit('Gliff Mac needs Python GObject and GTK 3 (Arch: python-gobject gtk3).')
+    provider = Gtk.CssProvider()
+    provider.load_from_data(CSS)
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider, 600)
+    win = Gtk.Window(title='Gliff Mac', icon_name='gliff-manager', default_width=424)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=22)
+    box.set_halign(Gtk.Align.CENTER)
+    box.set_valign(Gtk.Align.CENTER)
+    box.set_size_request(370, -1)
+    win.add(box)
+    brand = Gtk.Box()
+    brand.add(Gtk.Label(label='GLIFF  /  MAC', name='brand'))
+    refresh = Gtk.Button(label='Refresh')
+    brand.pack_end(refresh, False, False, 0)
+    box.add(brand)
+    title = Gtk.Label(label='Choose a Mac', name='title', xalign=0, ellipsize=Pango.EllipsizeMode.END)
+    box.add(title)
+    listing = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+    scroll = Gtk.ScrolledWindow(height_request=174, hscrollbar_policy=Gtk.PolicyType.NEVER)
+    scroll.add(listing)
+    box.pack_start(scroll, True, True, 0)
+    manual = Gtk.Box(spacing=8)
+    entry = Gtk.Entry(placeholder_text='Find a Mac or enter an SSH alias', max_length=127)
+    manual.pack_start(entry, True, True, 0)
+    go = Gtk.Button(label='Check')
+    manual.add(go)
+    box.add(manual)
+    code = Gtk.Label(name='code', selectable=True)
+    box.add(code)
+    note = Gtk.Label(name='note', wrap=True, xalign=0, max_width_chars=43)
+    box.add(note)
+    actions = Gtk.Box(spacing=8)
+    back = Gtk.Button(label='Cancel')
+    main = Gtk.Button(name='primary')
+    actions.add(back)
+    actions.pack_end(main, False, False, 0)
+    box.add(actions)
+    config, saved = {}, set()
+    host, action, job = '', None, None
+
+    def show(message, next_action=None, digits=''):
+        nonlocal action
+        action = next_action
+        title.set_text(host or 'Choose a Mac')
+        for widget in (scroll, manual, refresh):
+            widget.set_visible(not host)
+        actions.set_visible(bool(host))
+        code.set_text(digits)
+        code.set_visible(bool(digits))
+        note.set_text(message)
+        back.set_label('Cancel' if job else 'Back')
+        main.set_visible(bool(action))
+        if action:
+            main.set_label({'status': 'Retry', 'check': 'Verify & open', 'request': 'Request access'}[action])
+
+    def load(*_):
+        nonlocal config, saved, host
+        host = ''
+        config, found, saved = discover()
+        for row in listing.get_children():
+            listing.remove(row)
+        entry.set_text('')
+        for name in sorted(found, key=lambda s: (s not in saved, found[s] == 'SSH alias', len(s), s.lower())):
+            row = Gtk.ListBoxRow()
+            row.host = name
+            row.set_tooltip_text(name)
+            line = Gtk.Box(spacing=8)
+            line.pack_start(Gtk.Label(label=name, xalign=0, ellipsize=Pango.EllipsizeMode.END), True, True, 0)
+            line.add(Gtk.Label(label=found[name], name='source'))
+            row.add(line)
+            listing.add(row)
+        listing.show_all()
+        show('Select a Mac to check readiness. SSH aliases may include other computers.' if found else
+             'No Macs found. Enter a known SSH alias to check it.')
+        scroll.set_visible(bool(found))
+
+    def finish(token, mode, rc, output):
+        nonlocal job
+        if token is not job:
+            return
+        job = None
+        if mode == 'status':
+            message, next_action = readiness(rc, output, host in saved)
+            show(message.replace('HOST', host), next_action)
+        elif rc and mode == 'check':
+            show('Trust not verified. Check connectivity or request access again if the Mac forgot this key.',
+                 'request' if supported else 'status')
+        elif rc:
+            show('Request declined, expired or unavailable. Check both apps and try again.', 'status')
+        else:
+            try:
+                if open_verified(host, mode, rc, token):
+                    win.destroy()
+            except OSError:
+                show('Cannot start gliff-mac. Check the client installation.', 'status')
+
+    supported = False
+
+    def start(mode):
+        nonlocal job
+        if job:
+            return
+        token = job = threading.Event()
+        argv = command(mode, host, config)
+        show({'status': 'Checking SSH and Gliff Mac…', 'request': 'Waiting for a verification code…',
+              'check': 'Verifying the saved key…'}[mode])
+
+        def display(digits):
+            if token is job:
+                show('Compare both codes. Accept on the Mac only if they match. Otherwise cancel.', digits=digits)
+
+        def work():
+            try:
+                rc, out = run(argv, token, (lambda digits: GLib.idle_add(display, digits)) if mode == 'request' else None,
+                              {'status': 14, 'check': 30, 'request': 180}[mode])
+            except OSError:
+                rc, out = -1, b''
+            GLib.idle_add(complete, rc, out)
+
+        def complete(rc, out):
+            nonlocal supported
+            if job is token and mode == 'status':
+                supported = not rc and b'pair_requests=1' in out.split()
+            finish(token, mode, rc, out)
+
+        threading.Thread(target=work).start()
+
+    def choose(name):
+        nonlocal host
+        if job or host:
+            return
+        if not HOST.fullmatch(name):
+            note.set_text('Use a simple SSH alias or hostname, without user@ or options.')
+            return
+        host = name
+        start('status')
+
+    def stop(*_):
+        nonlocal job
+        if job:
+            job.set()
+            job = None
+
+    def reset(*_):
+        stop()
+        load()
+
+    listing.set_filter_func(lambda row: entry.get_text().strip().casefold() in row.host.casefold())
+    entry.connect('changed', lambda _: listing.invalidate_filter())
+    listing.connect('row-activated', lambda _, row: choose(row.host))
+    entry.connect('activate', lambda _: choose(entry.get_text().strip()))
+    go.connect('clicked', lambda _: entry.activate())
+    refresh.connect('clicked', load)
+    back.connect('clicked', reset)
+    main.connect('clicked', lambda _: start(action))
+    win.connect('destroy', stop)
+    win.connect('destroy', lambda _: Gtk.main_quit())
+    win.show_all()
+    load()
+    Gtk.main()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--install', action='store_true', help='Add a per-user desktop launcher')
+    if parser.parse_args().install:
+        try:
+            install()
+        except (OSError, ValueError) as exc:
+            raise SystemExit(str(exc))
+    else:
+        gui()

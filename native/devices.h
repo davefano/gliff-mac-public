@@ -76,11 +76,30 @@
     if (self.devicesPaused && self.activeDevice) [self halt:nil];
     [self refresh];
 }
-- (BOOL)confirmDevice:(NSDictionary *)proof {
+- (BOOL)requestsEnabled { return [NSUserDefaults.standardUserDefaults boolForKey:@"AllowPairRequests"]; }
+- (BOOL)canPair:(BOOL)incoming {
+    if (self.worker || self.armed || self.devicesPaused) return NO;
+    return incoming ? self.requestsEnabled && !self.pairing : self.pairing;
+}
+- (BOOL)confirmDevice:(NSDictionary *)proof fd:(int)fd until:(double)deadline {
     NSAlert *alert=[NSAlert new]; alert.messageText=[NSString stringWithFormat:@"Trust %@?",proof[@"name"]];
     alert.informativeText=[NSString stringWithFormat:@"Compare this fingerprint with the one on your device. Only approve an exact match. This grants screen, keyboard, mouse and optional text clipboard access on future connections.\n\n%@",proof[@"fingerprint"]];
+    BOOL incoming=proof[@"code"]!=nil;
+    if (incoming) {
+        alert.informativeText=@"Only trust a request you started. Match this code on Linux. This grants future screen, keyboard, mouse and optional text clipboard access.";
+        NSTextField *code=[NSTextField labelWithString:proof[@"code"]];
+        code.font=[NSFont monospacedDigitSystemFontOfSize:32 weight:NSFontWeightSemibold];
+        code.alignment=NSTextAlignmentCenter; code.frame=NSMakeRect(0,0,280,46); alert.accessoryView=code;
+    }
     [alert addButtonWithTitle:@"Cancel"]; [alert addButtonWithTitle:@"Trust Device"];
-    [NSApp activate]; return [alert runModal]==NSAlertSecondButtonReturn;
+    NSUInteger generation=self.generation;
+    NSTimer *timer=[NSTimer timerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer){
+        if (NSApp.modalWindow==alert.window && (![self canPair:incoming] || generation!=self.generation ||
+            NSProcessInfo.processInfo.systemUptime>=deadline || ![self requestConnected:fd])) [NSApp abortModal];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:timer forMode:NSModalPanelRunLoopMode];
+    [NSApp activate]; NSInteger result=[alert runModal]; [timer invalidate];
+    return result==NSAlertSecondButtonReturn;
 }
 // New capabilities are never implied by an existing control or text grant.
 - (BOOL)requestConnected:(int)fd {
@@ -140,9 +159,11 @@
     [input closeFile]; [output closeFile]; [self refresh];
 }
 - (void)handleDevice:(int)fd mode:(NSString *)mode {
-    BOOL pair=[mode isEqual:@"pair"];
+    BOOL incoming=[mode isEqual:@"pair-request"];
+    BOOL pair=incoming || [mode isEqual:@"pair"];
+    if (incoming && NSProcessInfo.processInfo.systemUptime<self.nextRequest) { close(fd); return; }
     NSTask *viewer=[mode isEqual:@"device-audio"] ? self.worker : nil;
-    if (self.verifying || (pair ? (!self.pairing || self.worker || self.armed) : (self.devicesPaused || self.pairing))) { close(fd); return; }
+    if (self.verifying || (pair ? ![self canPair:incoming] : (self.devicesPaused || self.pairing))) { close(fd); return; }
     self.verifying=YES;
     NSUInteger generation=self.generation;
     NSString *dir=self.dir;
@@ -150,17 +171,21 @@
         NSDictionary *proof=deviceProof(fd,mode,dir);
         dispatch_async(dispatch_get_main_queue(), ^{
             NSString *name=proof[@"name"];
-            if (proof && self.generation==generation && pair && self.pairing && !self.worker && !self.armed) {
+            if (proof && self.generation==generation && pair && [self canPair:incoming] && [self requestConnected:fd]) {
+                double deadline=incoming ? NSProcessInfo.processInfo.systemUptime+120 : self.pairUntil;
+                if (incoming) self.nextRequest=NSProcessInfo.processInfo.systemUptime+15;
                 NSString *path=devicePath(dir,name);
                 BOOL exists=[NSFileManager.defaultManager fileExistsAtPath:path];
                 if (exists) dprintf(fd,"name-in-use\n");
-                else if ([self confirmDevice:proof] && self.pairing && self.generation==generation && !self.worker && !self.armed) {
+                else if ([self confirmDevice:proof fd:fd until:deadline] && [self canPair:incoming] &&
+                         self.generation==generation && NSProcessInfo.processInfo.systemUptime<deadline && [self requestConnected:fd]) {
                     char c;
                     if (recv(fd,&c,1,MSG_DONTWAIT|MSG_PEEK)<0 && errno==EAGAIN && [proof[@"record"] writeToFile:path options:NSDataWritingWithoutOverwriting error:NULL]) {
                         self.note=[NSString stringWithFormat:@"Paired · %@",name]; dprintf(fd,"paired\n");
                     }
                 }
-                self.pairUntil=0;
+                if (!incoming) self.pairUntil=0;
+                else self.nextRequest=NSProcessInfo.processInfo.systemUptime+10;
             } else if (proof && !pair && self.generation==generation && !self.devicesPaused && !self.pairing && [NSFileManager.defaultManager fileExistsAtPath:devicePath(dir,name)]) {
                 if ([mode isEqual:@"device-check"]) dprintf(fd,"trust-ok\n");
                 else if ([mode isEqual:@"device-audio"]) {

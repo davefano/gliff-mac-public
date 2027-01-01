@@ -10,7 +10,10 @@
 @implementation PairFixture
 - (void)refresh {}
 - (BOOL)devicesPaused { return getenv("TEST_PAUSED")!=NULL; }
-- (BOOL)confirmDevice:(NSDictionary *)proof {
+- (BOOL)requestsEnabled { return getenv("TEST_ENABLED")!=NULL; }
+- (BOOL)confirmDevice:(NSDictionary *)proof fd:(int)fd until:(double)deadline {
+    if (proof[@"code"]) fprintf(stderr,"%s\n",[proof[@"code"] UTF8String]);
+    if (getenv("TEST_DISABLE")) unsetenv("TEST_ENABLED");
     assert([proof[@"fingerprint"] hasPrefix:@"SHA256:"]);
     if (getenv("TEST_EXPIRE")) self.pairUntil=0;
     if (getenv("TEST_CANCEL")) self.generation++;
@@ -32,6 +35,8 @@ int main(int argc,char **argv) { @autoreleasepool {
         h.audioApproved=getenv("TEST_SOUND")!=NULL; h.worker=[ActiveFixture new]; h.sharing=YES; h.interactive=YES;
         h.activeDevice=@(getenv("TEST_VIEWER"));
     }
+    if (getenv("TEST_LIMIT")) h.nextRequest=NSProcessInfo.processInfo.systemUptime+10;
+    if (getenv("TEST_ARMED")) h.until=NSProcessInfo.processInfo.systemUptime+10;
     h.approve=getenv("TEST_REJECT")==NULL;
     if (!getenv("TEST_CLOSED")) h.pairUntil=NSProcessInfo.processInfo.systemUptime+10;
     [h handleDevice:0 mode:[NSString stringWithUTF8String:argv[2]]];

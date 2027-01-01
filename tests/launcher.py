@@ -20,6 +20,16 @@ class Launcher(unittest.TestCase):
         with patch.object(sys,'platform','linux'),patch.dict(self.main.__globals__,exchange=lambda *_:None):
             self.main(['pair','mac']); self.assertTrue(self.entry.exists())
             self.entry.write_text('mine'); self.main(['pair','mac']); self.assertEqual(self.entry.read_text(),'mine')
+    def test_request_verifies_before_shortcut(self):
+        calls=[]
+        def fail(host,mode):
+            calls.append(mode)
+            if mode=='device-check': raise SystemExit(1)
+        with patch.object(sys,'platform','linux'),patch.dict(self.main.__globals__,exchange=fail):
+            with self.assertRaises(SystemExit):self.main(['request','mac'])
+        self.assertEqual(calls,['pair-request','device-check']);self.assertFalse(self.entry.exists())
+        with patch.object(sys,'platform','linux'),patch.dict(self.main.__globals__,exchange=lambda *_:None):
+            self.main(['request','mac']);self.assertTrue(self.entry.exists())
     def test_routes(self):
         self.main(['launcher','mac'])
         ElementTree.parse(self.data/'icons/hicolor/scalable/apps/gliff-mac.svg')

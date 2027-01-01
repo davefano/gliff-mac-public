@@ -170,14 +170,15 @@ def relay(proc,audio=False,probe=None):
 def exchange(host,mode,probe=None):
     folder=endpoint(host)
     key=str(folder/'device')
-    if mode=='pair':
+    pairing=mode in ('pair','pair-request')
+    if pairing:
         folder.mkdir(parents=True,exist_ok=True,mode=0o700)
         if not os.path.lexists(key):
             sp.run([KEYGEN,'-q','-t','ed25519','-N','','-C','Gliff Mac','-f',key],check=True,stdin=sp.DEVNULL)
     if not os.path.isfile(key): sys.exit('Run gliff-mac pair HOST first.')
     pub=sp.check_output([KEYGEN,'-y','-P','','-f',key],timeout=5).split()[1]
     namefile=folder/'name'
-    if mode=='pair' and not namefile.exists():
+    if pairing and not namefile.exists():
         name=re.sub('[^a-z0-9-]','-',socket.gethostname().lower().split('.')[0]).strip('-')[:48] or 'linux'
         with namefile.open('x') as out: out.write(name)
     name=namefile.read_text().encode('ascii')
@@ -190,18 +191,24 @@ def exchange(host,mode,probe=None):
     signal.signal(signal.SIGTERM,abort); signal.signal(signal.SIGALRM,abort)
     try:
         signal.alarm(16)
-        proc.stdin.write(name+(b' '+pub if mode=='pair' else b'')+b'\n')
+        proc.stdin.write(name+(b' '+pub if pairing else b'')+b'\n')
         challenge=proc.stdout.readline(160)
         if not re.fullmatch(b'GliffMac-v1 '+mode.encode()+b' [0-9a-f]{64}\n',challenge):
             sys.exit('Gliff Mac unavailable. Check the SSH alias, network and Mac pairing or pause status.')
         sig=sp.check_output([KEYGEN,'-Y','sign','-q','-f',key,'-n','gliff-mac-v1'],input=challenge,timeout=4)
         proc.stdin.write(struct.pack('>I',len(sig))+sig)
-        if mode in ('pair','device-check'):
-            signal.alarm(95 if mode=='pair' else 8)
+        if mode=='pair-request':
+            import hashlib
+            transcript=challenge+name+b' ssh-ed25519 '+pub+b'\n'
+            prefix=int.from_bytes(hashlib.sha256(transcript).digest()[:4],'big')
+            digits=f'{prefix%1000000:06d}'
+            print('Verification code:',digits[:3],digits[3:],flush=True)
+        if pairing or mode=='device-check':
+            signal.alarm(130 if mode=='pair-request' else 95 if pairing else 8)
             result=proc.stdout.readline(32)
             if result==b'name-in-use\n': sys.exit('Device name already paired. Check trust before forgetting it on the Mac.')
-            if result!=(b'paired\n' if mode=='pair' else b'trust-ok\n'): sys.exit('Not approved or request expired.')
-            print('Paired.' if mode=='pair' else 'Trust verified. No display requested.')
+            if result!=(b'paired\n' if pairing else b'trust-ok\n'): sys.exit('Not approved or request expired.')
+            print('Paired.' if pairing else 'Trust verified. No display requested.')
         else:
             signal.alarm(0); relay(proc,mode=='device-audio',probe)
     finally:
@@ -487,8 +494,10 @@ def main(args):
         if len(args)!=2: sys.exit('gliff-mac launcher HOST')
         try: return launcher(args[1])
         except (OSError,ValueError) as exc: sys.exit(str(exc))
-    if len(args)==2 and args[0]=='pair':
-        exchange(args[1],'pair')
+    if len(args)==2 and args[0] in ('pair','request') and not args[1].startswith('-'):
+        incoming=args[0]=='request'
+        exchange(args[1],'pair-request' if incoming else 'pair')
+        if incoming: exchange(args[1],'device-check')
         if sys.platform=='linux' and pathlib.Path(__file__).resolve()==(pathlib.Path.home()/'.local/bin/gliff-mac').resolve():
             try: launcher(args[1])
             except (OSError,ValueError) as exc: print(f'Paired, but launcher not installed: {exc}',file=sys.stderr)
@@ -498,7 +507,7 @@ def main(args):
     reconnect='--reconnect' in args[1:]
     if reconnect: args=[args[0],*[x for x in args[1:] if x!='--reconnect']]
     if len(args) not in (1,2) or (len(args)==2 and args[1] not in ('--clipboard','--no-clipboard','--rich-clipboard','--files','--with-audio')):
-        sys.exit('gliff-mac setup HOST [--dmg FILE] | update HOST --dmg FILE | doctor HOST [--json] | pair HOST | launcher HOST | check HOST | HOST [--clipboard | --rich-clipboard | --files | --with-audio] [--reconnect]')
+        sys.exit('gliff-mac setup HOST [--dmg FILE] | update HOST --dmg FILE | doctor HOST [--json] | pair HOST | request HOST | launcher HOST | check HOST | HOST [--clipboard | --rich-clipboard | --files | --with-audio] [--reconnect]')
     host=args[0]; folder=endpoint(host)
     if not (folder/'device').is_file(): sys.exit('Run gliff-mac pair HOST first.')
     mode={'--clipboard':'device-text','--rich-clipboard':'device-rich','--files':'device-files','--with-audio':'device-sound'}.get(args[1] if len(args)>1 else '', 'device-control')

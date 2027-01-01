@@ -1,0 +1,20 @@
+(
+set -eu
+umask 077
+printf 'Mac SSH alias: '
+read -r host
+case "$host" in ''|[!a-zA-Z0-9]*|*[!a-zA-Z0-9_.-]*) echo 'Use a simple SSH alias.'; exit 1;; esac
+bin="$HOME/.local/bin"
+mkdir -p "$bin"
+t=$(mktemp -d "$bin/.gliff.XXXXXXXX")
+trap 'rm -f -- "$t/gliff-mac" "$t/gliff-manager"; rmdir "$t"' EXIT
+cd "$t"
+ssh -nT -o BatchMode=yes -o StrictHostKeyChecking=yes -- "$host" '~/.local/bin/gliff-mac --client' >gliff-mac
+ssh -nT -o BatchMode=yes -o StrictHostKeyChecking=yes -- "$host" '~/.local/bin/gliff-mac --manager' >gliff-manager
+printf '%s\n' '@CLIENT@  gliff-mac' '@MANAGER@  gliff-manager' | sha256sum -c -
+for f in gliff-mac gliff-manager; do
+  if test -L "$bin/$f" || { test -e "$bin/$f" && ! { test -f "$bin/$f" && test -x "$bin/$f" && cmp -s "$f" "$bin/$f"; }; }; then echo "Existing $bin/$f left unchanged. Review before upgrading."; exit 1; fi
+done
+for f in gliff-mac gliff-manager; do chmod 700 "$f"; test -e "$bin/$f" || ln -T "$f" "$bin/$f"; done
+"$bin/gliff-manager" --install
+)

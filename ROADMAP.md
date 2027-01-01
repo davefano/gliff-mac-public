@@ -23,3 +23,10 @@ Work on `feature/seamless-09`. Check items only after their stated tests pass. R
 - Both Linux viewers passed isolated clipboard round trips again after consent and staging changes. Both inherited the retry permission; seven simulated retry tests and the Linux pairing-command fixture passed. This does not establish real Wi-Fi recovery.
 - Synthetic H.264: 480/480 candidate frames across two Linux decoders, no bad or frozen frames. At simulated 180 ms ACK delay, first 30 frames took 638 ms on the baseline and 636 ms on the candidate (one trial, not a speedup claim). Checker contrast was unchanged. Congestion test: 60 → 30 → 15 → 30 → 60 FPS caps, 289 frames decoded, fixed dimensions.
 - Offscreen display selection, overrides, geometry and cursor rasterization passed. **Before stable:** validate the matching app and helpers on an idle Mac with local permission approval. Check device revocation and display restoration, cursor transitions, scrolling and modifier feel, real system audio playback and shutdown on viewer exit, sleep and actual network loss. Do not replace a running host for these checks.
+
+## 0.9.1 · Frictionless development build
+
+- [x] Linux-initiated signed requests with default-off Mac preference, fresh six-digit comparison, two-minute approval deadline, cooldown, single active request and a post-approval trust check. Manual invitations retained.
+- [x] Mac onboarding checklist, login option, helper conflict protection and checksum-verified installer. Linux manager with local discovery, search, cancellation and per-device launcher integration.
+- [x] Two Linux hosts independently completed isolated code comparison with the Mac host fixture. Both passed disposable installer tests and GTK/Sway UI tests using a simulated adapter. Mac bridge and offscreen setup checks passed.
+- [ ] Before rollout: confirm real permission prompts, decline, approval, viewer launch and revocation on an idle test pair. No in-place upgrades or published release implied.
