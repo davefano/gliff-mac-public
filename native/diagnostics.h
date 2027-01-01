@@ -54,7 +54,7 @@ static NSDictionary *diagnosticReport(uint32_t kind, NSString *home) {
     }
     if (kind==4 || kind==1) {
         NSMutableDictionary *stats=[NSMutableDictionary dictionary];
-        for (NSString *k in @[@"fps",@"video_kbps",@"ack_ms",@"inflight",@"overwritten",@"width",@"height",@"target_kbps"]) {
+        for (NSString *k in @[@"fps",@"video_kbps",@"ack_ms",@"inflight",@"overwritten",@"width",@"height",@"target_kbps",@"cap_fps"]) {
             if (s[k] && isfinite([s[k] doubleValue])) stats[k]=@([s[k] doubleValue]);
         }
         out[@"performance"]=stats.count?stats:NSNull.null;

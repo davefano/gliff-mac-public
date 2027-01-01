@@ -13,6 +13,7 @@ pub extern service Mac {
     fn fit(w: u32, h: u32, live: i32) -> u32 = "gliffmac_fit"
     fn keyframe() -> i32 = "gliffmac_keyframe"
     fn force() = "gliffmac_force"
+    fn pace(fps: u32) -> i32 = "gliffmac_pace"
     fn rate(bps: u32) = "gliffmac_rate"
     fn report(kind: u32, mut dst: [u8]) -> u32 = "gliffmac_report"
     fn menu() -> i32 = "gliffmac_menu"

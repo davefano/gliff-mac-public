@@ -3,7 +3,18 @@
 set -eu
 umask 077
 root=$(mktemp -d /tmp/gliff-isolated.XXXXXXXX)
-trap 'rm -rf -- "$root"' EXIT
+cleanup_root() {
+    for n in {1..50}; do
+        if ! grep -Fq " $root/" /proc/self/mountinfo; then
+            rm -rf --one-file-system -- "$root"
+            return
+        fi
+        sleep .1
+    done
+    echo 'Refusing to clean up mounted fixture' >&2
+    return 1
+}
+trap cleanup_root EXIT
 mkdir "$root/run" "$root/bin"
 cat >"$root/bin/ssh" <<'STUB'
 #!/bin/sh
@@ -42,7 +53,7 @@ for n in {1..27}; do
 done
 exit 1
 TEST
-env -i HOME="$root" PATH="$root/bin:/usr/bin" XDG_RUNTIME_DIR="$root/run" LANG=C.UTF-8 USER="$(id -un)" timeout 24 dbus-run-session -- bash "$root/test" >"$root/session.log" 2>&1 & desktop=$!
+env -i GIO_USE_VFS=local GTK_USE_PORTAL=0 HOME="$root" PATH="$root/bin:/usr/bin" XDG_RUNTIME_DIR="$root/run" LANG=C.UTF-8 USER="$(id -un)" timeout 24 dbus-run-session -- bash "$root/test" >"$root/session.log" 2>&1 & desktop=$!
 for n in {1..80}; do test -S "$root/wire" && break; sleep .1; done
 if test -S "$root/wire"; then socat STDIO UNIX-CONNECT:"$root/wire" 2>"$root/relay.log" || :; fi
 rc=0; wait "$desktop" || rc=$?

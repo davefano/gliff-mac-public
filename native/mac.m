@@ -9,7 +9,7 @@
 #include "virtual.h"
 static int width, height, maxWidth, maxHeight;
 static bool syncFrame, forceNext = true, preferNative, baselineProfile;
-static int rate = 12000000;
+static int rate = 12000000, frameCap = 60;
 uint64_t gliffmac_now(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) / 1000; }
 int32_t gliffmac_poll(int32_t ms) {
     struct pollfd f = {0, POLLIN, 0};
@@ -63,8 +63,8 @@ void gliffmac_sample(uint32_t bytes, uint64_t delay, uint64_t outstanding) {
     if (elapsed < 1000000) return;
     uint64_t overwritten=0;
     if (display) { @synchronized(display) { overwritten=display.overwritten; } }
-    dprintf(2,"GLIFF_STATS fps=%.1f video_kbps=%.0f ack_ms=%.1f inflight=%llu overwritten=%llu width=%d height=%d target_kbps=%d\n",
-        frames*1e6/elapsed,payload*8000.0/elapsed,delay/1000.0,outstanding,overwritten,width,height,rate/1000);
+    dprintf(2,"GLIFF_STATS fps=%.1f video_kbps=%.0f ack_ms=%.1f inflight=%llu overwritten=%llu width=%d height=%d target_kbps=%d cap_fps=%d\n",
+        frames*1e6/elapsed,payload*8000.0/elapsed,delay/1000.0,outstanding,overwritten,width,height,rate/1000,frameCap);
     frames=payload=0; start=now;
 }
 // One outstanding compression request, completed before returning to Blood.
@@ -100,13 +100,22 @@ uint32_t gliffmac_resize(uint32_t w,uint32_t h) {
 }
 int32_t gliffmac_keyframe(void) { return syncFrame; }
 void gliffmac_force(void) { forceNext = true; }
-void gliffmac_rate(uint32_t bps) {
-    rate = bps;
-    if (encoder) {
-        CFNumberRef num = CFNumberCreate(NULL,kCFNumberIntType,&rate);
-        VTSessionSetProperty(encoder,kVTCompressionPropertyKey_AverageBitRate,num);
-        CFRelease(num);
+int32_t gliffmac_pace(uint32_t fps) {
+    if (fps!=60 && fps!=30 && fps!=15) return 0;
+    @autoreleasepool {
+        if (encoder && VTSessionSetProperty(encoder,kVTCompressionPropertyKey_ExpectedFrameRate,(__bridge CFNumberRef)@(fps))) return 0;
     }
+    frameCap=fps;
+    return 1;
+}
+void gliffmac_rate(uint32_t bps) {
+    if (encoder) {
+        CFNumberRef num = CFNumberCreate(NULL,kCFNumberIntType,&bps);
+        OSStatus rc=VTSessionSetProperty(encoder,kVTCompressionPropertyKey_AverageBitRate,num);
+        CFRelease(num);
+        if (rc) return;
+    }
+    rate=bps;
 }
 static void encoded(void *ctx, void *ref, OSStatus status, VTEncodeInfoFlags flags, CMSampleBufferRef sample) {
     if (status || !sample || !CMSampleBufferDataIsReady(sample)) return;
@@ -147,7 +156,7 @@ uint32_t gliffmac_frame(uint64_t id, uint8_t *dst, size_t cap) {
             if (VTCompressionSessionCreate(NULL,width,height,kCMVideoCodecType_H264,(__bridge CFDictionaryRef)spec,NULL,NULL,encoded,NULL,&encoder)) return 0;
             if (baselineProfile && VTSessionSetProperty(encoder,kVTCompressionPropertyKey_ProfileLevel,kVTProfileLevel_H264_Baseline_AutoLevel)) return 0;
             VTSessionSetProperty(encoder,kVTCompressionPropertyKey_RealTime,kCFBooleanTrue);
-            VTSessionSetProperty(encoder,kVTCompressionPropertyKey_ExpectedFrameRate,(__bridge CFNumberRef)@60);
+            if (!gliffmac_pace(frameCap)) return 0;
             VTSessionSetProperty(encoder,kVTCompressionPropertyKey_MaxKeyFrameInterval,(__bridge CFNumberRef)@120);
             gliffmac_rate(rate);
             VTSessionSetProperty(encoder,kVTCompressionPropertyKey_AllowFrameReordering,kCFBooleanFalse);
@@ -184,7 +193,7 @@ uint32_t gliffmac_frame(uint64_t id, uint8_t *dst, size_t cap) {
         }
         packet = nil;
         NSDictionary *force = @{(__bridge NSString *)kVTEncodeFrameOptionKey_ForceKeyFrame:@YES};
-        OSStatus err = VTCompressionSessionEncodeFrame(encoder,pix,CMTimeMake(gliffmac_now(),1000000),CMTimeMake(1,60),forceNext ? (__bridge CFDictionaryRef)force : NULL,NULL,NULL);
+        OSStatus err = VTCompressionSessionEncodeFrame(encoder,pix,CMTimeMake(gliffmac_now(),1000000),CMTimeMake(1,frameCap),forceNext ? (__bridge CFDictionaryRef)force : NULL,NULL,NULL);
         forceNext = false;
         CVPixelBufferRelease(pix);
         if (err || VTCompressionSessionCompleteFrames(encoder,kCMTimeInvalid) || !packet.length || packet.length>cap) return 0;

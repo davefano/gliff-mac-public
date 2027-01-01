@@ -4,13 +4,14 @@
     if (!self.pairing) {
         if (!self.bridgeReady) { [self showSetup:nil]; return; }
         NSAlert *help=[NSAlert new]; help.messageText=@"Pair a Linux device";
-        help.informativeText=@"On Linux, use your existing SSH alias for this Mac in place of HOST. Install the client once, then click Start Pairing and run the command within 90 seconds.\n\ngliff-mac pair HOST\n\nCompare fingerprints before granting access.";
-        [help addButtonWithTitle:@"Start Pairing"]; [help addButtonWithTitle:@"Cancel"]; [help addButtonWithTitle:@"Copy Install Command"];
+        help.informativeText=@"Already installed? Click Start Pairing and run this on Linux within 90 seconds, replacing HOST with your SSH alias.\n\ngliff-mac pair HOST\n\nFirst connection? Copy Install & Pair starts the invitation and copies one command. Paste it in a Linux terminal, enter your SSH alias, then compare fingerprints.";
+        [help addButtonWithTitle:@"Start Pairing"]; [help addButtonWithTitle:@"Cancel"]; [help addButtonWithTitle:@"Copy Install & Pair"];
         NSInteger choice=[help runModal];
         if (choice==NSAlertThirdButtonReturn) {
-            NSString *cmd=@"(set -e; umask 077; mkdir -p ~/.local/bin; t=$(mktemp ~/.local/bin/.gliff.XXXXXXXX); trap 'rm -f -- \"$t\"' EXIT; ssh -o StrictHostKeyChecking=yes HOST '~/.local/bin/gliff-mac --client' > \"$t\"; test -s \"$t\"; chmod 700 \"$t\"; ln -T \"$t\" ~/.local/bin/gliff-mac)";
-            [NSPasteboard.generalPasteboard clearContents]; [NSPasteboard.generalPasteboard setString:cmd forType:NSPasteboardTypeString];
-            return;
+            NSString *cmd=@"(set -eu; printf 'Mac SSH alias: '; read -r host; case \"$host\" in ''|[!a-zA-Z0-9]*|*[!a-zA-Z0-9_.-]*) echo 'Use a simple SSH alias.'; exit 1;; esac; umask 077; mkdir -p ~/.local/bin; t=$(mktemp ~/.local/bin/.gliff.XXXXXXXX); trap 'rm -f -- \"$t\"' EXIT; ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -- \"$host\" '~/.local/bin/gliff-mac --client' > \"$t\"; test -s \"$t\"; chmod 700 \"$t\"; ln -T \"$t\" ~/.local/bin/gliff-mac; ~/.local/bin/gliff-mac pair \"$host\")";
+            [NSPasteboard.generalPasteboard clearContents];
+            if (![NSPasteboard.generalPasteboard setString:cmd forType:NSPasteboardTypeString]) return;
+            choice=NSAlertFirstButtonReturn;
         }
         if (choice!=NSAlertFirstButtonReturn || self.worker || self.armed || self.verifying) return;
     }

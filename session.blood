@@ -19,7 +19,7 @@ priv fn configure(w: u64, h: u64, scale: u64) needs { std.sys.Stdio } fails { st
     send(e.view_of(), [])?
 }
 
-priv fn stream(w: u64, h: u64, vw: u64, vh: u64, scale: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+priv fn stream(w: u64, h: u64, vw: u64, vh: u64, scale: u64, fps: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let e = cbor.Encoder.new()
     e.array(2)
     e.u64(1)
@@ -34,21 +34,30 @@ priv fn stream(w: u64, h: u64, vw: u64, vh: u64, scale: u64) needs { std.sys.Std
     e.null()
     e.u64(vw)
     e.u64(vh)
-    e.u64(60)
+    e.u64(fps)
     send(e.view_of(), [])?
 }
 
 // Acknowledge at most 12 in flight. Increase only from the minimum observed
 // delay, not transient queueing; limit fast paths to as few as three.
-priv fn ack_window(best: u64) -> u64 {
-    std.num.clamp((best + 16666) / 16667 + 1, 3, 12)
+priv fn ack_window(best: u64, fps: u64) -> u64 {
+    let period = (1000000 + fps / 2) / fps
+    std.num.clamp((best + period - 1) / period + 1, 3, 12)
 }
 
 // Keep the phase across small scheduler overruns, never burst after a stall.
-priv fn next_frame(due: u64, tick: u64) -> u64 {
-    let period: u64 = 16667
+priv fn next_frame(due: u64, tick: u64, fps: u64) -> u64 {
+    let period = (1000000 + fps / 2) / fps
     if tick > due + 4000 { return tick + period }
     due + period
+}
+
+// Queue growth above the fastest local ACK, not absolute network distance.
+// Require two pressured half-seconds to slow down and four clear ones to recover.
+priv fn pace(fps: u64, pressure: u64, clear: u64) -> u64 {
+    if pressure >= 2 && fps > 15 { return fps / 2 }
+    if clear >= 4 && fps < 60 { return fps * 2 }
+    fps
 }
 
 priv fn bitrate(rate: u64, delay: u64, best: u64) -> u64 {
@@ -100,8 +109,12 @@ priv fn run(live: bool, control: bool, mode: i32) -> u8 needs { Mac, std.sys.Std
     let scale = if virtual { Mac.display_scale().to_u64() } else { 1 }
     let pending: u64 = 0
     let settle: u64 = 0
+    let fps: u64 = 60
+    let pressure: u64 = 0
+    let clear: u64 = 0
+    let smoothed: u64 = 0
     configure(w,h,scale)?
-    stream(w,h,vw,vh,scale)?
+    stream(w,h,vw,vh,scale,fps)?
     let pixels: Vec<u8> = Vec.filled(8388608, 0)
     let frame = cbor.Encoder.new()
     let pointer: Vec<u8> = Vec.filled(65540,0)
@@ -172,10 +185,21 @@ priv fn run(live: bool, control: bool, mode: i32) -> u8 needs { Mac, std.sys.Std
                 // Size the pipeline on the first ACK, not the slower bitrate timer.
                 if delay < best {
                     best = delay
-                    window = ack_window(best)
+                    window = ack_window(best,fps)
                 }
+                smoothed = (smoothed * 7 + (delay - best)) / 8
                 if progress - tune > 500000 {
-                    rate = bitrate(rate, delay, best)
+                    pressure = if smoothed > 80000 { pressure + 1 } else { 0 }
+                    clear = if smoothed < 25000 { clear + 1 } else { 0 }
+                    let proposed = pace(fps,pressure,clear)
+                    if proposed != fps && Mac.pace(proposed.to_u32()) != 0 {
+                        fps = proposed
+                        pressure = 0
+                        clear = 0
+                        window = ack_window(best,fps)
+                        stream(w,h,vw,vh,scale,fps)?
+                    }
+                    rate = bitrate(rate, best + smoothed, best)
                     Mac.rate(rate.to_u32())
                     tune = progress
                 }
@@ -197,7 +221,7 @@ priv fn run(live: bool, control: bool, mode: i32) -> u8 needs { Mac, std.sys.Std
                     vh = h
                     scale = Mac.display_scale().to_u64()
                 }
-                stream(w,h,vw,vh,scale)?
+                stream(w,h,vw,vh,scale,fps)?
             }
         }
         if full || Mac.now() < next { continue }
@@ -205,7 +229,7 @@ priv fn run(live: bool, control: bool, mode: i32) -> u8 needs { Mac, std.sys.Std
         let n = Mac.frame(id, mut pixels)
         if n == 4294967295 { continue }
         if n == 0 { return 3 }
-        next = next_frame(next, tick)
+        next = next_frame(next, tick, fps)
         frame.clear()
         frame.array(2)
         frame.u64(2)

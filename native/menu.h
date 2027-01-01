@@ -230,16 +230,17 @@ int32_t gliffmac_worker(void) {
             while (fgets(line,sizeof(line),stream)) { @autoreleasepool {
                 double fps,kbps,ack;
                 unsigned long long pending,skipped;
-                int w,h,target;
-                if (sscanf(line,"GLIFF_STATS fps=%lf video_kbps=%lf ack_ms=%lf inflight=%llu overwritten=%llu width=%d height=%d target_kbps=%d",
-                    &fps,&kbps,&ack,&pending,&skipped,&w,&h,&target)!=8) continue;
-                NSString *value=[NSString stringWithFormat:@"fps=%.1f video_kbps=%.0f ack_ms=%.1f inflight=%llu overwritten=%llu width=%d height=%d target_kbps=%d",
-                    fps,kbps,ack,pending,skipped,w,h,target];
+                int w,h,target,cap;
+                if (sscanf(line,"GLIFF_STATS fps=%lf video_kbps=%lf ack_ms=%lf inflight=%llu overwritten=%llu width=%d height=%d target_kbps=%d cap_fps=%d",
+                    &fps,&kbps,&ack,&pending,&skipped,&w,&h,&target,&cap)!=9) continue;
+                NSString *value=[NSString stringWithFormat:@"fps=%.1f video_kbps=%.0f ack_ms=%.1f inflight=%llu overwritten=%llu width=%d height=%d target_kbps=%d cap_fps=%d",
+                    fps,kbps,ack,pending,skipped,w,h,target,cap];
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (self.worker && self.worker==weakTask) {
                         self.stats=value;
                         self.performance.hidden=NO;
-                        self.performance.title=[NSString stringWithFormat:@"%d×%d · %.1f fps · %.2f Mbps · %.0f ms ACK · %llu skipped",w,h,fps,kbps/1000,ack,skipped];
+                        NSString *quality=cap==15?@"Congested":cap==30?@"Adapting":@"Full rate";
+                        self.performance.title=[NSString stringWithFormat:@"%@ · %d×%d · %.1f/%d fps · %.2f Mbps · %.0f ms ACK",quality,w,h,fps,cap,kbps/1000,ack];
                     }
                 });
             }}

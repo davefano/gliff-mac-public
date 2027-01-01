@@ -15,7 +15,129 @@ def endpoint(host):
     return ROOT/host
 
 
-def relay(proc,audio=False):
+# Stock Gliff keeps its window (possibly containing other tabs) open on loss.
+# Its next ssh child, NOT process exit, is the request for another connection.
+# Never kill/relaunch that window: exit could mean the user closed it.
+import contextlib, os, re, select, stat, struct, subprocess as sp, tempfile, time
+
+_RETRY_PIPE = 'GLIFF_MAC_RETRY_PIPE'
+_RETRY_DELAYS = (0, 1, 2, 4)
+
+
+def reconnect_viewer(argv, env):
+    """Opt-in only. Launch exactly one stock viewer with one initial permit."""
+    r, w = os.pipe()
+    try:
+        os.set_blocking(r, False)
+        os.set_blocking(w, False)
+        os.write(w, b'\x00')
+        child_env = dict(env, GLIFF_MAC_RETRY_PIPE=f'{r}:{w}')
+        viewer = sp.Popen(argv, executable='/usr/bin/gliff', env=child_env, pass_fds=(r, w))
+    finally:
+        os.close(r)
+        os.close(w)
+    with viewer:
+        return viewer.wait()
+
+
+class _RetryFrames:
+    """Inspect only the framing and CBOR envelope, never retain video/clipboard."""
+    def __init__(self):
+        self.prefix = bytearray()
+        self.skip = 0
+        self.stopped = False
+
+    def feed(self, data, server):
+        pos = 0
+        while pos < len(data) and not self.stopped:
+            if self.skip:
+                n = min(self.skip, len(data)-pos)
+                self.skip -= n
+                pos += n
+                continue
+            n = min(11-len(self.prefix), len(data)-pos)
+            self.prefix.extend(data[pos:pos+n])
+            pos += n
+            if len(self.prefix) < 11:
+                break
+            body, payload, array, tag, fields = struct.unpack('<IIBBB', self.prefix)
+            self.prefix.clear()
+            if (not 3 <= body <= 1048576 or payload > 8388608 or array != 0x82
+                    or tag > (11 if server else 15) or tag == (9 if server else 12)):
+                self.stopped = True  # Includes ServerMsg::Error and ClientMsg::Bye.
+                break
+            self.skip = body + payload - 3
+            yield tag, fields, payload
+
+
+class _RetryAttempt:
+    def __init__(self, log):
+        self.log = log
+        self.client, self.server = _RetryFrames(), _RetryFrames()
+        self.video = self.ack = self.timeout = False
+
+    def command(self, ssh):
+        # -E isolates local OpenSSH diagnostics from arbitrary remote stderr.
+        return [ssh[0], '-E', self.log, '-o', 'LogLevel=ERROR', '-o', 'ServerAliveInterval=5',
+                '-o', 'ServerAliveCountMax=3', *ssh[1:]]
+
+    def feed(self, server, data):
+        frames = self.server if server else self.client
+        for tag, fields, payload in frames.feed(data, server):
+            if server and tag == 2 and fields == 0x86 and payload:
+                self.video = True
+            if not server and self.video and tag == 6 and fields == 0x82 and not payload:
+                self.ack = True
+
+    def remote_eof(self, proc):
+        # Only called on SSH stdout EOF, BEFORE exchange cleanup sends signals.
+        if not self.ack or any(f.stopped or f.prefix or f.skip for f in (self.client, self.server)):
+            return
+        try:
+            if proc.wait(timeout=1) != 255 or select.select([0], [], [], 0)[0]:
+                return  # viewer closed or has pending input (possibly Bye)
+            with open(self.log, 'rb') as stream:
+                diagnostic = stream.read(512)
+            self.timeout = bool(re.fullmatch(rb'Timeout, server [a-zA-Z0-9_.:%-]{1,255} not responding\.\r?\n', diagnostic))
+        except (OSError, sp.TimeoutExpired):
+            return
+
+
+@contextlib.contextmanager
+def reconnect_attempt():
+    """Wrap only a validated device viewer exchange, including its cleanup."""
+    spec = os.environ.get(_RETRY_PIPE)
+    if spec is None:
+        yield None
+        return
+    try:
+        r, w = map(int, spec.split(':'))
+        a, b = os.fstat(r), os.fstat(w)
+        if (min(r, w) < 3 or r == w or not stat.S_ISFIFO(a.st_mode)
+                or not os.path.samestat(a, b) or os.get_blocking(r) or os.get_blocking(w)):
+            raise ValueError
+        # One atomic claim. Exceptions, SIGKILL, concurrent spawns and failed
+        # authentication cannot grant another permit. No timer resets the cap.
+        token = os.read(r, 1)
+        if not token or token[0] >= len(_RETRY_DELAYS):
+            raise ValueError
+    except (OSError, ValueError, OverflowError):
+        raise SystemExit('Gliff Mac: reconnect unavailable; close and relaunch to connect.') from None
+    attempt = token[0]
+    if attempt:
+        time.sleep(_RETRY_DELAYS[attempt])
+        poll = select.poll()
+        poll.register(0, 0)  # allow queued Hello, but never authenticate on hangup
+        if poll.poll(0):
+            raise SystemExit('Gliff Mac: viewer closed.')
+    with tempfile.TemporaryDirectory(prefix='gliff-retry-') as folder:
+        probe = _RetryAttempt(os.path.join(folder, 'ssh.log'))
+        yield probe
+    if probe.timeout and attempt + 1 < len(_RETRY_DELAYS):
+        os.write(w, bytes([attempt + 1]))
+
+
+def relay(proc,audio=False,probe=None):
     heard=False
     with selectors.DefaultSelector() as sel:
         sel.register(0,selectors.EVENT_READ,proc.stdin.fileno())
@@ -24,14 +146,17 @@ def relay(proc,audio=False):
             for event,_ in sel.select():
                 data=os.read(event.fd,65536)
                 if not data:
+                    if probe and event.fd!=0: probe.remote_eof(proc)
                     if audio and not heard: sys.exit('No audio. Start a paired control session and approve audio on the Mac.')
                     return
                 if audio and event.fd==0: return
                 if audio: heard=True
+                original=data
                 while data: data=data[os.write(event.data,data):]
+                if probe: probe.feed(event.fd!=0,original)
 
 
-def exchange(host,mode):
+def exchange(host,mode,probe=None):
     folder=endpoint(host)
     key=str(folder/'device')
     if mode=='pair':
@@ -49,7 +174,7 @@ def exchange(host,mode):
     if mode=='pair':
         fp=sp.check_output([KEYGEN,'-lf','-','-E','sha256'],input=b'ssh-ed25519 '+pub+b'\n').split()[1]
         print('Compare on your Mac before approving:',name.decode(),fp.decode(),flush=True)
-    proc=sp.Popen(SSH+[host,'~/.local/bin/gliff-mac','--'+mode,'--stdio'],stdin=sp.PIPE,stdout=sp.PIPE,bufsize=0)
+    proc=sp.Popen((probe.command(SSH) if probe else SSH)+[host,'~/.local/bin/gliff-mac','--'+mode,'--stdio'],stdin=sp.PIPE,stdout=sp.PIPE,bufsize=0)
     def abort(*_): raise SystemExit('Gliff Mac: request ended or timed out')
     signal.signal(signal.SIGTERM,abort); signal.signal(signal.SIGALRM,abort)
     try:
@@ -67,7 +192,7 @@ def exchange(host,mode):
             if result!=(b'paired\n' if mode=='pair' else b'trust-ok\n'): sys.exit('Not approved or request expired.')
             print('Paired.' if mode=='pair' else 'Trust verified. No display requested.')
         else:
-            signal.alarm(0); relay(proc,mode=='device-audio')
+            signal.alarm(0); relay(proc,mode=='device-audio',probe)
     finally:
         signal.alarm(0); proc.stdin.close(); proc.stdout.close()
         if proc.poll() is None: proc.terminate()
@@ -341,7 +466,8 @@ def main(args):
         mode=os.environ.get('GLIFF_MAC_MODE','')
         tail=['--',host,'gliff-'+mode,'--stdio']
         if mode in ('device-text','device-control','device-rich','device-files') and (args[-4:]==tail or args[-6:]==tail+['--output','auto']):
-            return exchange(host,mode)
+            with reconnect_attempt() as probe:
+                return exchange(host,mode,probe)
         os.execv('/usr/bin/ssh',['ssh',*args])
     if len(args)==2 and args[0]=='audio-stream': return exchange(args[1],'device-audio')
     if len(args)>=2 and args[0] in ('setup','update','doctor') and args[1] not in ('--clipboard','--no-clipboard','--rich-clipboard','--files'):
@@ -358,8 +484,10 @@ def main(args):
         return
     if len(args)==2 and args[0]=='check':
         return exchange(args[1],'device-check')
+    reconnect='--reconnect' in args[1:]
+    if reconnect: args=[args[0],*[x for x in args[1:] if x!='--reconnect']]
     if len(args) not in (1,2) or (len(args)==2 and args[1] not in ('--clipboard','--no-clipboard','--rich-clipboard','--files')):
-        sys.exit('gliff-mac setup HOST [--dmg FILE] | update HOST --dmg FILE | doctor HOST [--json] | pair HOST | launcher HOST | check HOST | HOST [--clipboard | --rich-clipboard | --files]')
+        sys.exit('gliff-mac setup HOST [--dmg FILE] | update HOST --dmg FILE | doctor HOST [--json] | pair HOST | launcher HOST | check HOST | HOST [--clipboard | --rich-clipboard | --files] [--reconnect]')
     host=args[0]; folder=endpoint(host)
     if not (folder/'device').is_file(): sys.exit('Run gliff-mac pair HOST first.')
     mode={'--clipboard':'device-text','--rich-clipboard':'device-rich','--files':'device-files'}.get(args[1] if len(args)>1 else '', 'device-control')
@@ -368,6 +496,8 @@ def main(args):
     if not os.path.lexists(link): link.symlink_to(source)
     if not link.is_symlink() or link.resolve()!=source: sys.exit('Unexpected Gliff adapter path.')
     os.environ.update(GLIFF_MAC_ALIAS=host,GLIFF_MAC_MODE=mode,PATH=str(folder)+':'+os.environ['PATH'])
-    os.execv('/usr/bin/gliff',['gliff','--video','cpu',*([] if text else ['--no-clipboard']),'--server-bin','gliff-'+mode,host])
+    argv=['gliff','--video','cpu',*([] if text else ['--no-clipboard']),'--server-bin','gliff-'+mode,host]
+    if reconnect: sys.exit(reconnect_viewer(argv,os.environ))
+    os.execv('/usr/bin/gliff',argv)
 
 if __name__=='__main__': main(sys.argv[1:])

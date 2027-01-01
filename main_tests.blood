@@ -34,18 +34,18 @@ test "resize rejects tiny or unrepresentable bounds" {
 }
 
 test "acknowledgment window is bounded on long paths" {
-    assert ack_window(10000) == 3
-    assert ack_window(50000) == 4
-    assert ack_window(180000) == 12
-    assert ack_window(135000) == 10
-    assert ack_window(200000) == 12
-    assert ack_window(20000000) == 12
+    assert ack_window(10000,60) == 3
+    assert ack_window(50000,60) == 4
+    assert ack_window(180000,60) == 12
+    assert ack_window(135000,60) == 10
+    assert ack_window(200000,60) == 12
+    assert ack_window(20000000,60) == 12
 }
 
 test "frame clock absorbs poll rounding but resets after stalls" {
-    assert next_frame(100000,100800) == 116667
-    assert next_frame(116667,117000) == 133334
-    assert next_frame(133334,200000) == 216667
+    assert next_frame(100000,100800,60) == 116667
+    assert next_frame(116667,117000,60) == 133334
+    assert next_frame(133334,200000,60) == 216667
 }
 
 test "clip payload lengths must match and reject trailing fields" {
@@ -58,4 +58,17 @@ test "clip payload lengths must match and reject trailing fields" {
 test "file offers and unexpected payloads are rejected" {
     assert (clip_message([0x82,8,0x83,1,0x80,0x81,0x80],0) ?? .None).is_none()
     assert (clip_message([0x82,8,0x83,1,0x80,0x80],1) ?? .None).is_none()
+}
+
+test "frame pacing tolerates jitter and steps up more slowly" {
+    assert pace(60,1,0) == 60
+    assert pace(60,2,0) == 30
+    assert pace(30,2,0) == 15
+    assert pace(15,6,0) == 15
+    assert pace(15,0,3) == 15
+    assert pace(15,0,4) == 30
+    assert pace(30,0,4) == 60
+    assert pace(60,0,5) == 60
+    assert next_frame(0,0,15) == 66667
+    assert ack_window(180000,30) == 7
 }

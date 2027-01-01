@@ -48,7 +48,7 @@ assert len([x for x in frames.splitlines() if not x.startswith(b'#')])==90
 assert len(set(x.split(b',')[-1] for x in frames.splitlines() if not x.startswith(b'#')))>=75
 print(w,h,'90 frames decoded, keyframes',keys,'steady pattern fps',round(79e6/(pts[-1]-pts[10]),1))
 if not os.environ.get('GLIFF_BRIDGE'):
-    for flag in ('--screen','--control','--control-text'):
+    for flag in ('--screen','--control','--control-text','--control-rich','--control-files','--audio'):
         assert sp.run(exe+[flag],input=wire(hello),capture_output=True).returncode==77
 if w==1920 and os.getenv('GLIFF_TEST_NATIVE'):
     assert not os.getenv('GLIFF_BRIDGE')
