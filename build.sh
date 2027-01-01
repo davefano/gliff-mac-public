@@ -2,6 +2,7 @@
 set -eu
 umask 022
 cd "$(dirname "$0")"
+cmp -s SKILL.md skills/gliff-mac/SKILL.md || { echo 'Sync SKILL.md to skills/gliff-mac/SKILL.md before building.' >&2; exit 1; }
 app='.build/Gliff Mac.app'
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m644 LICENSE THIRD_PARTY_NOTICES.md "$app/Contents/Resources/"

@@ -1,6 +1,6 @@
 <h1 align="center"><img src="assets/wordmark.svg" width="860" alt="Gliff Mac"></h1>
 <p align="center"><strong>Control an Apple Silicon Mac from Linux with the Gliff viewer you already use.</strong></p>
-<p align="center"><a href="#quick-start">Quick start</a> · <a href="#everyday-use">Everyday use</a> · <a href="#troubleshooting">Troubleshooting</a> · <a href="#credits">Credits</a> · <a href="LICENSE">MIT</a></p>
+<p align="center"><a href="#agent-setup">Agent setup</a> · <a href="#quick-start">Quick start</a> · <a href="#everyday-use">Everyday use</a> · <a href="#troubleshooting">Troubleshooting</a> · <a href="#credits">Credits</a> · <a href="LICENSE">MIT</a></p>
 
 Gliff Mac is a menu bar app for the **Mac you want to control**. On Linux, a small adapter connects the stock [Gliff](https://github.com/omacom/gliff) viewer to the Mac over SSH. No Gliff Mac account, hosted service, or additional listening port. Your existing SSH and private network still handle transport.
 
@@ -14,6 +14,14 @@ Gliff viewer ── SSH over Tailscale ── SSH helper ── menu bar app
 ```
 
 **Experimental · v0.9.1-dev.1 · development source.** Build the app on your Mac. This release does not include a notarized installer. It supports one viewer at a time and an already logged-in Mac, not FileVault preboot access. It is not an RDP or VNC server.
+
+## Agent setup
+
+Give your agent [SKILL.md](SKILL.md) and a trusted copy of this release. It works as a standalone guide; no MCP server is required. Try:
+
+> Set up Gliff Mac from this checkout. My Linux viewer is `laptop` and the Mac SSH alias is `studio`. Install both sides, pair them and add the launcher. Keep existing files and sessions intact. Pause for local approvals, verify trust, and do not open the desktop.
+
+Replace those examples with your own machine names. For persistent discovery, install [the same skill](skills/gliff-mac/SKILL.md) as `gliff-mac/SKILL.md` under your agent’s skills directory without overwriting custom files. The Mac app’s **Agent Integrations** menu also offers setup, [troubleshooting](skills/gliff-mac-troubleshoot/SKILL.md) and [fleet checks](skills/gliff-mac-fleet/SKILL.md). The skill does not grant SSH access or approve requests for you.
 
 ## Quick start
 

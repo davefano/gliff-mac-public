@@ -45,3 +45,7 @@ python3 tests/manager-ui.py HOST
 ```
 
 The first runs the Linux adapter over a dedicated SSH stream against a temporary Mac socketpair host. The others use fake SSH or adapter responses under disposable homes. They do not test real on-screen Mac approval. Before release, test an idle Mac with the matching installed bundle and helper: compare codes, decline once, verify cancellation, approve a fresh request, verify launch, close the viewer, forget the device and check that saved credentials alone cannot reconnect.
+
+## Setup skill
+
+Edit the portable `SKILL.md` at the repository root. Run `cp SKILL.md skills/gliff-mac/SKILL.md` from the source root, then `./build.sh` and `python3 tests/skill.py`. Both files must be regular files: the app installer intentionally refuses symbolic links. The build checks equality. Keep the guide useful when passed alone, and test any shell changes with temporary homes only.
